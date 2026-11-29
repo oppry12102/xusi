@@ -21,8 +21,10 @@ from typing import Any
 from .config import get_config
 
 # 渲染进 agent config.toml 时允许透传的可选字段（v2 config 认识的）
+# （no_think_dialect 已随内核 v2.9.73 语义键层退役——且它从未与内核字段名
+# no_think_extra 对齐过，双死键）
 _OPTIONAL_FIELDS = ("temperature", "timeout", "tier", "price_prompt", "price_completion",
-                    "context_window", "no_think_dialect", "vision")
+                    "context_window", "vision")
 
 # 老名 → 新名（池条目改名的一次性别名）：厂商段展开为多模型平级条目后，
 # 老段名（deepseek/glm）在池里查无此人——校验时自动升级并落快照，
