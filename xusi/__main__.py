@@ -523,7 +523,7 @@ def cmd_create(args) -> int:
         # API body 同构翻译：API 字段 brains ↔ agentops 参数 brain_list
         if "brains" in body:
             body["brain_list"] = body.pop("brains")
-        # 防御（2026-09-22 实案：旧管理面 serve 在内存里还发 xmem_mount，远端新
+        # 防御（2026-09-22 实案：旧管理面 serve 在内存里还发退役字段，远端新
         # create_agent 直接 TypeError）：spec 可能来自旧管理面/手写文件，含退役
         # 或笔误键——按 create_agent 签名白名单过滤，不认的键大声提醒后忽略，
         # 别让一个退役字段炸掉整个创建。
@@ -547,7 +547,6 @@ def cmd_create(args) -> int:
             "roots": _parse_roots(args.roots) if args.roots else None,
             "extra_config": _arg_text(args.extra_config) if args.extra_config else "",
             "runtime": args.runtime or "",
-            "xmem": getattr(args, "xmem", None) == "on",
         }
     try:
         r = agentops.create_agent(**body)
@@ -628,14 +627,12 @@ def cmd_patch(args) -> int:
         changes["brains"] = [b.strip() for b in args.brains.split(",") if b.strip()]
     if args.expose is not None:
         changes["expose"] = args.expose.strip().lower() in ("on", "1", "true", "yes")
-    if getattr(args, "xmem", None) is not None:
-        changes["xmem"] = args.xmem.strip().lower() in ("on", "1", "true", "yes")
     if args.runtime:
         changes["runtime"] = args.runtime
     if getattr(args, "access_token", None):
         changes["access_token"] = args.access_token
     if not changes:
-        print("error: 至少给一个可改字段（--brains/--name/--note/--expose/--xmem/--runtime/--access-token）",
+        print("error: 至少给一个可改字段（--brains/--name/--note/--expose/--runtime/--access-token）",
               file=sys.stderr)
         return 2
     try:
@@ -654,8 +651,6 @@ def cmd_patch(args) -> int:
         print(f"  brains : {' → '.join(r.get('brains', []))}{eff}")
     if r.get("restart_required"):
         print("  expose 变更已保存——需重启生效（`xusi restart <id>`）")
-    if r.get("xmem_effective"):
-        print(f"  xmem    : {r.get('xmem')}（下次呼吸生效，不重启）")
     return 0
 
 
@@ -767,7 +762,7 @@ def cmd_boot(args) -> int:
 
 
 def _fs_call(fn, *argv, **kw):
-    """fs-* 共用骨架：AgentError → 可读 stderr + rc2，成功固定 JSON。"""
+    """fs-* 共用外壳：AgentError → 可读 stderr + rc2，成功固定 JSON。"""
     from . import agentops
     try:
         r = fn(*argv, **kw)
@@ -1160,8 +1155,6 @@ def main() -> int:
     c_.add_argument("--roots", action="append", default=None,
                     help="'ADDRESS TOKEN' 成对，可重复")
     c_.add_argument("--extra-config", default=None, help="自由 TOML；@file 读文件")
-    c_.add_argument("--xmem", default=None, choices=("on", "off"),
-                    help="内核记忆层开关（on = 注册内建记忆工具 xmem_write/read/...，判断全归大脑；缺省 off）")
     c_.set_defaults(fn=cmd_create)
 
     rb_ = sub.add_parser("repair-birth", help="按注册表档案补写缺失的出生三件（幂等，已存在不覆写）")
@@ -1191,8 +1184,6 @@ def main() -> int:
     pt_.add_argument("--note", default=None)
     pt_.add_argument("--brains", default=None, help="逗号分隔（池条目名；老名自动升级）")
     pt_.add_argument("--expose", default=None, help="on/off")
-    pt_.add_argument("--xmem", default=None, choices=("on", "off"),
-                    help="内核记忆层开关（下次呼吸生效，不重启）")
     pt_.add_argument("--runtime", default=None, choices=("systemd", "docker", "bare"))
     pt_.add_argument("--access-token", default=None, choices=("regen", "clear"),
                     help="专属 token：regen=签发/重置（打印一次），clear=吊销")

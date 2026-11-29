@@ -63,7 +63,7 @@ if _cmd_repeat >= 3:
 
 1. `cli.main()`——run/serve/token/mail 全部经它。`os.umask(0o077)` 从
    `_preflight`（65 行，只盖 run/serve）提到 **main() 顶部**（init_config
-   之前）：文件 0600、骨架目录 0700、facts.db、webui_tokens.json 一次全盖
+   之前）：文件 0600、目录结构 0700、facts.db、webui_tokens.json 一次全盖
    （#3 消解）。`_preflight` 里的死 chmod（69 行）删（#15）。
 2. `stall_watch.py` 首行 `os.umask(0o077)`——壳直接拉起的独立进程，永远
    等不到任何 Python 入口，自己持有基线（#4 消解）。
