@@ -49,6 +49,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from . import (barectl, brains, dockerctl, factsdb, localshare, ports, registry,
                systemdctl, versions)
@@ -349,13 +350,59 @@ def _rewrite_brain_sections(agent: dict, chosen: list[str]) -> None:
         raise AgentError(f"改写 {p} 失败（原文件未动）：{e}")
 
 
+def _validate_timezone(tz: str) -> str:
+    """IANA 时区名校验（与内核 config 同一判据：ZoneInfo 可用名）。内核加载时
+    对非法值会响亮回退默认——管理面 fail-fast 更早、报错离操作更近。"""
+    tz = (tz or "").strip()
+    if not tz:
+        raise AgentError("时区名不能为空（IANA 时区名，如 Asia/Shanghai、UTC）")
+    try:
+        ZoneInfo(tz)
+    except (ZoneInfoNotFoundError, ValueError) as e:
+        raise AgentError(f"时区名无效：{tz!r}——IANA 时区名（如 Asia/Shanghai、UTC、"
+                         f"America/New_York）；本机可用名见 /usr/share/zoneinfo") from e
+    return tz
+
+
+def _system_tz() -> str:
+    """xusi 宿主系统时区（IANA 名）：/etc/localtime 符号链接解析；解析不出
+    （拷贝部署、无 systemd 的容器机等）回管理面配置 display_timezone
+    （缺省 Asia/Shanghai）。"""
+    try:
+        parts = Path("/etc/localtime").resolve().parts
+        if "zoneinfo" in parts:
+            name = "/".join(parts[parts.index("zoneinfo") + 1:])
+            if name:
+                ZoneInfo(name)   # 解析出的名字必须真可用
+                return name
+    except Exception:
+        pass
+    return get_config().display_timezone
+
+
+def _rewrite_display_timezone(agent: dict, tz: str) -> None:
+    """改写 config.toml 的 display_timezone 单键（出生渲染恒有该行；缺失 =
+    实例配置被改动或极老出生——插在头部）。写入前整体 tomllib 校验，坏文件
+    响亮报错不落盘。内核每个大循环热重载：下次呼吸生效，无需重启。"""
+    p = Path(_home(agent)) / "config.toml"
+    text = p.read_text(encoding="utf-8")
+    new_line = f"display_timezone = {json.dumps(tz)}"
+    if re.search(r"(?m)^display_timezone\s*=", text):
+        text = re.sub(r"(?m)^display_timezone\s*=.*$", new_line, text, count=1)
+    else:
+        text = new_line + "\n\n" + text
+    tomllib.loads(text)   # 校验失败抛异常——不落盘
+    p.write_text(text, encoding="utf-8")
+
+
 def create_agent(name: str, mission: str, brain_list: list[str], *,
                  expose: bool = False, port: int | None = None,
                  budgets: dict | None = None, note: str = "",
                  source_version: str = "",
                  roots: list | None = None,
                  extra_config: str = "",
-                 runtime: str = "") -> dict:
+                 runtime: str = "",
+                 timezone: str = "") -> dict:   # 注：形参遮蔽 datetime.timezone——本函数不用后者
     """创建并启动一个 agent：渲染出生 config.toml → 注册 → 按 runtime 拉起
     （systemd 直跑 / docker 容器）→ 端口验收。
 
@@ -375,6 +422,11 @@ def create_agent(name: str, mission: str, brain_list: list[str], *,
     extra_config（可选）：管理员自由 TOML
     原样追加（落盘前整体校验，见 brains.render_agent_config）。
 
+    timezone（可选）：IANA 时区名（如 Asia/Shanghai）——渲染进出生 config 的
+    display_timezone（内核 now 工具与展示层的本地时区），docker 容器同步 TZ
+    环境变量；缺省 = xusi 宿主系统时区（/etc/localtime，回退管理面配置）。
+    创建后可经 patch_agent 改（下次呼吸生效）。
+
     创建后 xusi 与该 agent 只剩邮箱通道：不再签发任何 agent 侧凭证
     （agent 自签自报）、不再改写 config.toml（mission/brains/budgets 归 agent 自治）。
     """
@@ -386,6 +438,9 @@ def create_agent(name: str, mission: str, brain_list: list[str], *,
     if runtime not in ("systemd", "docker", "bare"):
         raise AgentError(f"runtime 只能是 systemd / docker / bare：{runtime!r}")
     brain_list = _validate_brains(brain_list)
+    # 时区：显式给的过 ZoneInfo 校验；缺省 = xusi 宿主系统时区（回退管理面配置）
+    tz_raw = (timezone or "").strip()
+    tz = _validate_timezone(tz_raw) if tz_raw else _system_tz()
     src_ver = _resolve_source_choice((source_version or "").strip())
     # 前置早校验（在持锁/解压之前失败——零副作用）：
     # ① 内核地板：单一闸门——低于 KERNEL_FLOOR 的内核（jsonl 邮箱/会话索引
@@ -424,6 +479,7 @@ def create_agent(name: str, mission: str, brain_list: list[str], *,
             "port": port,
             "desired_state": "running",
             "note": note,
+            "timezone": tz,
             "source_version": src_ver,
             "roots": roots_norm,
             "runtime": runtime,
@@ -463,7 +519,7 @@ def create_agent(name: str, mission: str, brain_list: list[str], *,
     audit("agent.create", agent=agent_id, name=rec["name"], port=port,
           expose=expose, brains=brain_list, source=src_ver,
           source_defaulted=not (source_version or "").strip(),
-          roots=len(roots_norm), runtime=runtime)
+          roots=len(roots_norm), runtime=runtime, timezone=tz)
     return get_agent_or_404(agent_id)
 
 
@@ -485,7 +541,8 @@ def _init_workspace(rec: dict, src_ver: str, roots: list | None = None,
                               instance_id=rec["id"].removeprefix("agent-"),  # 短形 4-hex
                               #（id 本体；agent- 前缀是本机簿记/目录名，不进身份——见
                               #  xuseek2 docs/proposal-id-as-identity.md）
-                              roots=roots, extra_config=extra_config)
+                              roots=roots, extra_config=extra_config,
+                              display_timezone=rec.get("timezone") or None)
     brains.write_birth_three(home, rec["mission"],
                              rec["id"].removeprefix("agent-"), roots)
 
@@ -893,7 +950,7 @@ def delete(agent_id: str) -> dict:
 # 已建立的互联与观测台入口；要换端口只能删了重建（或克隆到新端口）。
 # mission/budgets 在创建后归 agent 自治——改它们请投信让 agent 自己
 # 修改自己的 config.toml（内核每轮热重载）。
-_PATCHABLE = {"name", "note", "expose", "brains", "runtime"}
+_PATCHABLE = {"name", "note", "expose", "brains", "runtime", "timezone"}
 
 _AGENT_OWNED = {
     "mission": "使命已由 agent 自治：请投信让它自己修改 config.toml（内核每轮热重载）",
@@ -909,6 +966,7 @@ def patch_agent(agent_id: str, changes: dict, *, apply_restart: bool = False) ->
     """改参。name/note 写注册表即生效；expose 改的是进程监听参数，
     返回 restart_required，?apply=restart 立即执行；brains 手术式重渲染
     config.toml 大脑段（下次呼吸生效，不重启），返回 brains_effective。
+    timezone 改写 config.toml 的 display_timezone 单键（下次呼吸生效，不重启）。
     runtime 切换进程载体（systemd/docker），须停止态、切换后不自动启动。
     access_token 是伪字段（"regen"=签发/重置，"clear"=吊销）：不走普通
     改参路径，签发当次的响应带 access_token_issued（仅显示一次）。"""
@@ -928,6 +986,11 @@ def patch_agent(agent_id: str, changes: dict, *, apply_restart: bool = False) ->
             f"这些字段创建后不可改：{', '.join(fixed)}。{_IMMUTABLE[fixed[0]]}")
     if bad:
         raise AgentError(f"不可修改的字段：{', '.join(sorted(bad))}（可改：{', '.join(sorted(_PATCHABLE))}）")
+
+    # 时区预校验（手术落盘排在 brains 之后——保持「全部校验先于任何写入」）
+    tz_new = None
+    if "timezone" in changes:
+        tz_new = _validate_timezone(str(changes["timezone"] or ""))
 
     # runtime 切换：换进程载体（状态全在实例目录，只换载体）。
     # 校验整体前置——brains 手术/注册表写入/载体清理都发生在全部校验之后，
@@ -968,6 +1031,11 @@ def patch_agent(agent_id: str, changes: dict, *, apply_restart: bool = False) ->
         _rewrite_brain_sections(agent, bl)
         registry.update_agent(agent_id, {"brains": bl})   # 快照即真相（卡片/状态 tab）
         brains_new = bl
+    # 时区手术：改写 config.toml 单键（内核每个大循环热重载——下次呼吸生效，
+    # 不重启）；docker 容器的 TZ 环境变量随下次 spawn 重渲染时从 config.toml 同步。
+    if tz_new is not None:
+        _rewrite_display_timezone(agent, tz_new)
+        registry.update_agent(agent_id, {"timezone": tz_new})
     # runtime 载体动作（校验全过才开始动载体）：旧载体防御性清理（幂等）——
     # docker → compose down 回收容器防残留占端口；涉 docker 一侧顺手清
     # compose 渲染目录（spawn 会重渲染）。实例目录不做任何 venv 预处理：
@@ -1025,6 +1093,8 @@ def patch_agent(agent_id: str, changes: dict, *, apply_restart: bool = False) ->
     ad: dict[str, Any] = {"fields": sorted(changes), "restarted": restarted}
     if brains_new is not None:
         ad.update(brains=brains_new, brains_effective="next_breath")
+    if tz_new is not None:
+        ad.update(timezone=tz_new, timezone_effective="next_breath")
     if at_action is not None:
         ad["access_token"] = at_action
     audit("agent.patch", agent=agent_id, **ad)
@@ -1039,6 +1109,8 @@ def patch_agent(agent_id: str, changes: dict, *, apply_restart: bool = False) ->
     out = {**out, "restart_required": need_restart, "restarted": restarted}
     if brains_new is not None:
         out["brains_effective"] = "next_breath"   # 下次呼吸生效，不重启
+    if tz_new is not None:
+        out["timezone_effective"] = "next_breath"  # 内核热重载，下次呼吸生效
     return out
 
 

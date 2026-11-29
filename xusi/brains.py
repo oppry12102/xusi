@@ -300,7 +300,8 @@ def write_agent_config(home: Path, mission: str, brains: list[str],
                        budgets: dict | None = None,
                        instance_id: str = "",
                        roots: list | None = None,
-                       extra_config: str = "") -> Path:
+                       extra_config: str = "",
+                       display_timezone: str | None = None) -> Path:
     """渲染并写入 <home>/config.toml（chmod 600，含 api_key）。
 
     只在创建时调用——出生配置，首写即终写；此后该文件归 agent 自治，
@@ -309,6 +310,7 @@ def write_agent_config(home: Path, mission: str, brains: list[str],
     初心.md 来、根交割从根智能体.json 来，三者由 write_birth_three 直写）。
     """
     text = render_agent_config(mission, brains, budgets,
+                               display_timezone=display_timezone,
                                instance_id=instance_id,
                                roots=roots, extra_config=extra_config)
     p = home / "config.toml"

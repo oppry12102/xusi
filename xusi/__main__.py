@@ -547,6 +547,7 @@ def cmd_create(args) -> int:
             "roots": _parse_roots(args.roots) if args.roots else None,
             "extra_config": _arg_text(args.extra_config) if args.extra_config else "",
             "runtime": args.runtime or "",
+            "timezone": args.timezone or "",
         }
     try:
         r = agentops.create_agent(**body)
@@ -629,10 +630,12 @@ def cmd_patch(args) -> int:
         changes["expose"] = args.expose.strip().lower() in ("on", "1", "true", "yes")
     if args.runtime:
         changes["runtime"] = args.runtime
+    if args.timezone is not None:
+        changes["timezone"] = args.timezone
     if getattr(args, "access_token", None):
         changes["access_token"] = args.access_token
     if not changes:
-        print("error: 至少给一个可改字段（--brains/--name/--note/--expose/--runtime/--access-token）",
+        print("error: 至少给一个可改字段（--brains/--name/--note/--expose/--runtime/--timezone/--access-token）",
               file=sys.stderr)
         return 2
     try:
@@ -1155,6 +1158,8 @@ def main() -> int:
     c_.add_argument("--roots", action="append", default=None,
                     help="'ADDRESS TOKEN' 成对，可重复")
     c_.add_argument("--extra-config", default=None, help="自由 TOML；@file 读文件")
+    c_.add_argument("--timezone", default="",
+                    help="IANA 时区名（如 Asia/Shanghai）；缺省 = xusi 宿主系统时区")
     c_.set_defaults(fn=cmd_create)
 
     rb_ = sub.add_parser("repair-birth", help="按注册表档案补写缺失的出生三件（幂等，已存在不覆写）")
@@ -1185,6 +1190,8 @@ def main() -> int:
     pt_.add_argument("--brains", default=None, help="逗号分隔（池条目名；老名自动升级）")
     pt_.add_argument("--expose", default=None, help="on/off")
     pt_.add_argument("--runtime", default=None, choices=("systemd", "docker", "bare"))
+    pt_.add_argument("--timezone", default=None,
+                     help="IANA 时区名（如 Asia/Shanghai）——改展示时区，下次呼吸生效")
     pt_.add_argument("--access-token", default=None, choices=("regen", "clear"),
                     help="专属 token：regen=签发/重置（打印一次），clear=吊销")
     pt_.set_defaults(fn=cmd_patch)

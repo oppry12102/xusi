@@ -31,6 +31,7 @@ import os
 import re
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 # 默认 PyPI 镜像（与 systemdctl.DEFAULT_UV_INDEX_URL 同一默认，cfg.docker_pip_index
@@ -202,6 +203,17 @@ def _render_compose(unit: str, source_dir: Path, home: Path, host: str,
     share_vol = ""
     if localshare.mountable(home, cfg.share_dir):
         share_vol = f"      - {_yq(f'{cfg.share_dir}:{localshare.CONTAINER_MOUNT}')}\n"
+    # 容器 TZ：读实例 config.toml 的 display_timezone——文件即真相（出生渲染
+    # 恒有；patch 时区手术改的也是它，agent 自治手改同样同步），缺失/坏文件
+    # 回管理面默认。compose 每次 spawn 都重渲染，所以 patch 后重启即跟上。
+    tz = cfg.display_timezone
+    try:
+        _atz = tomllib.loads((home / "config.toml").read_text(encoding="utf-8")
+                             ).get("display_timezone")
+        if isinstance(_atz, str) and _atz.strip():
+            tz = _atz.strip()
+    except Exception:
+        pass
     return f"""# 由 xusi 管理面渲染（runtime=docker）——不要手改：spawn 每次都会重渲染，
 # 路径/端口/镜像 tag 恒与注册表一致。镜像 fleet 共享（xuseek:<version>）：
 # 升级 source_version 只换内核副本，镜像不动。排障见 docs/container-runtime.md。
@@ -219,7 +231,7 @@ services:
     volumes:
       - {_yq(f"{home}:/data")}
 {share_vol}    environment:
-      TZ: {_yq(cfg.display_timezone)}
+      TZ: {_yq(tz)}
       HOME: "/data"
 {index_env}{stall_env}    restart: unless-stopped
     stop_grace_period: 30s

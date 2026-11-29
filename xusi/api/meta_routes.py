@@ -67,6 +67,18 @@ def api_default_roots(_rec: dict = Depends(require_admin)) -> dict:
     return {"roots": live_default_roots()}
 
 
+@router.get("/api/timezones")
+def api_timezones(_rec: dict = Depends(require_admin)) -> dict:
+    """IANA 时区列表——创建/改参对话框的下拉数据源。default = 本机系统时区
+    （/etc/localtime 解析，回退管理面配置）。admin-only：与创建/改参同口径。"""
+    from zoneinfo import available_timezones
+    from ..agentops import _system_tz
+    zones = sorted(z for z in available_timezones()
+                   if not z.startswith(("posix/", "right/"))
+                   and z not in ("Factory", "localtime"))
+    return {"default": _system_tz(), "zones": zones}
+
+
 @router.get("/api/versions")
 def api_versions(_rec: dict = Depends(require_admin)) -> dict:
     """xuseek 版本仓库清单（zip 由管理员投放于 versions/，约定见 docs/versions.md）。

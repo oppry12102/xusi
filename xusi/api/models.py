@@ -35,6 +35,10 @@ class CreateAgentReq(BaseModel):
     runtime: str | None = Field(None, description="运行时：systemd（默认，系统进程）/ docker（容器）/ bare（容器直跑裸进程），"
                                                   "docker 需本机 docker 环境（host 网络）。"
                                                   "缺省取 [manager].default_runtime；创建后可切换（停止 → 改参 → 启动）")
+    timezone: str = Field("", max_length=64,
+                          description="展示时区（可选）：IANA 时区名（如 Asia/Shanghai、UTC）——渲染进 "
+                                      "config.toml 的 display_timezone（内核 now 工具与展示层本地时区），"
+                                      "docker 容器同步 TZ 环境变量；缺省 = xusi 宿主系统时区；创建后可改参")
 
 
 class PatchAgentReq(BaseModel):
@@ -54,6 +58,9 @@ class PatchAgentReq(BaseModel):
                                                         "（tier 相同）的大脑之间按此顺序循环；下次呼吸生效，不重启）")
     runtime: str | None = Field(None, description="切换运行时（systemd/docker）：须先停止 agent，"
                                                   "切换后不自动启动（停止 → 改参 → 启动）")
+    timezone: str | None = Field(None, max_length=64,
+                                 description="展示时区：IANA 时区名（如 Asia/Shanghai、UTC）——改写 "
+                                             "config.toml 的 display_timezone 单键，内核热重载，下次呼吸生效")
     access_token: str | None = Field(None, description='专属密钥伪字段（不走普通改参路径）："regen"='
                                                        '签发/重置，"clear"=吊销；regen 的响应带 '
                                                        'access_token_issued（仅显示一次）。admin 专用——'

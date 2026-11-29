@@ -365,6 +365,8 @@
         </div></div>
       </div>
       <div><label>备注（可选）</label><input id="f-note" type="text"></div>
+      <div><label>时区（可选；缺省 = 目标机系统时区，创建后可改）</label>
+        <select id="f-timezone"><option value="">缺省（目标机系统时区）</option></select></div>
     </div>
   </div>
   <div id="f-err" class="err" style="min-height:27px;padding:0 18px 0"></div>
@@ -434,38 +436,51 @@
 <dialog id="dlg-edit">
   <div class="dlg-h">改参 <button onclick="dlgEdit.close()">✕</button></div>
   <div class="dlg-b">
-    <div><label>名称</label><input id="e-name" type="text"></div>
-    <div style="display:flex;gap:12px">
-      <div style="flex:1"><label>端口（创建后固定——对外联络 = ip+port）</label>
-        <input id="e-port" type="text" disabled></div>
-      <div style="flex:1;display:flex;align-items:end"><div class="switch">
-        <input id="e-expose" type="checkbox"><label for="e-expose" style="margin:0">暴露外网（改后需重启）</label>
-      </div></div>
+    <div class="tabs">
+      <button id="e-tab-main-btn" class="on">主配置</button>
+      <button id="e-tab-opt-btn">可选配置</button>
     </div>
-    <div><label>运行时</label>
-      <select id="e-runtime" disabled>
-        <option value="systemd">系统进程（systemd）</option>
-        <option value="docker">Docker 容器（host 网络）</option>
-        <option value="bare">容器直跑（裸进程）</option>
-      </select></div>
-    <div><label>备注（可选）</label><input id="e-note" type="text"></div>
-    <div><label>专属密钥 <span style="font-weight:400;color:var(--sub);font-size:12px;margin-left:6px">管理面登录用 · 属地受限：只能访问这一个 agent（不能创建/改参/备份/远端管理）</span></label>
-      <div style="display:flex;gap:8px;align-items:center">
-        <span id="e-at-state" class="hint" style="font-size:12.5px"></span>
-        <span style="flex:1"></span>
-        <button id="e-at-regen" type="button">生成 / 重置</button>
-        <button id="e-at-clear" type="button" class="danger">吊销</button>
+
+    <div id="e-tab-main">
+      <div><label>名称</label><input id="e-name" type="text"></div>
+      <div><label>大脑</label>
+        <div id="e-brains" class="check"></div></div>
+    </div>
+
+    <div id="e-tab-opt" hidden>
+      <div style="display:flex;gap:12px">
+        <div style="flex:1"><label>端口（创建后固定——对外联络 = ip+port）</label>
+          <input id="e-port" type="text" disabled></div>
+        <div style="flex:1;display:flex;align-items:end"><div class="switch">
+          <input id="e-expose" type="checkbox"><label for="e-expose" style="margin:0">暴露外网（改后需重启）</label>
+        </div></div>
       </div>
-      <div id="e-at-out" hidden style="margin-top:8px">
-        <div style="font-size:12px;color:var(--err)">⚠ 仅显示这一次，关闭对话框后不再可见——请立即复制交给使用者</div>
-        <div style="display:flex;gap:8px;margin-top:4px">
-          <input type="text" id="e-at-tok" readonly style="font-family:var(--mono);font-size:12px">
-          <button id="e-at-copy" type="button" class="mini">复制</button>
+      <div><label>运行时</label>
+        <select id="e-runtime" disabled>
+          <option value="systemd">系统进程（systemd）</option>
+          <option value="docker">Docker 容器（host 网络）</option>
+          <option value="bare">容器直跑（裸进程）</option>
+        </select></div>
+      <div><label>时区（改后下次呼吸生效，不重启）</label>
+        <select id="e-timezone"></select></div>
+      <div><label>备注（可选）</label><input id="e-note" type="text"></div>
+      <div><label>专属密钥 <span style="font-weight:400;color:var(--sub);font-size:12px;margin-left:6px">管理面登录用 · 属地受限：只能访问这一个 agent（不能创建/改参/备份/远端管理）</span></label>
+        <div style="display:flex;gap:8px;align-items:center">
+          <span id="e-at-state" class="hint" style="font-size:12.5px"></span>
+          <span style="flex:1"></span>
+          <button id="e-at-regen" type="button">生成 / 重置</button>
+          <button id="e-at-clear" type="button" class="danger">吊销</button>
+        </div>
+        <div id="e-at-out" hidden style="margin-top:8px">
+          <div style="font-size:12px;color:var(--err)">⚠ 仅显示这一次，关闭对话框后不再可见——请立即复制交给使用者</div>
+          <div style="display:flex;gap:8px;margin-top:4px">
+            <input type="text" id="e-at-tok" readonly style="font-family:var(--mono);font-size:12px">
+            <button id="e-at-copy" type="button" class="mini">复制</button>
+          </div>
         </div>
       </div>
     </div>
-    <div><label>大脑</label>
-      <div id="e-brains" class="check"></div></div>
+
     <div id="e-err" class="err"></div>
   </div>
   <div class="dlg-f"><button onclick="dlgEdit.close()">取消</button>
@@ -1165,6 +1180,13 @@ async function switchDefault(id, name) {
 
 /* ── 新建 ─────────────────────────────────────────── */
 let _brainsPool = [];
+let _tzZones = null, _tzDefault = "";   // IANA 时区列表（/api/timezones，惰性取一次）
+async function _ensureTzZones() {
+  if (_tzZones === null) {
+    const tzs = await api("/api/timezones").catch(() => null);
+    _tzZones = tzs?.zones || []; _tzDefault = tzs?.default || "";
+  }
+}
 
 function switchCreateTab(tab) {
   $("#f-tab-main-btn").classList.toggle("on", tab === "main");
@@ -1174,6 +1196,15 @@ function switchCreateTab(tab) {
 }
 $("#f-tab-main-btn").onclick = () => switchCreateTab("main");
 $("#f-tab-opt-btn").onclick = () => switchCreateTab("opt");
+
+function switchEditTab(tab) {
+  $("#e-tab-main-btn").classList.toggle("on", tab === "main");
+  $("#e-tab-opt-btn").classList.toggle("on", tab === "opt");
+  $("#e-tab-main").hidden = tab !== "main";
+  $("#e-tab-opt").hidden = tab !== "opt";
+}
+$("#e-tab-main-btn").onclick = () => switchEditTab("main");
+$("#e-tab-opt-btn").onclick = () => switchEditTab("opt");
 
 function renderBrainChecks(containerSel, defaults) {
   const defs = new Set(defaults || []);
@@ -1260,7 +1291,7 @@ async function openNew() {
   $("#f-scope-hint").textContent = scope === "local"
     ? "目标：本机" : `目标：远端 ${scope}`;
   try {
-    const [bs, ps, vs] = await Promise.all([api("/api/brains"), api("/api/ports/available?count=12"), api("/api/versions")]);
+    const [bs, ps, vs] = await Promise.all([api("/api/brains"), api("/api/ports/available?count=12"), api("/api/versions"), _ensureTzZones()]);
     // 缺省根智能体预填（可删改）；取不到不阻塞其它字段
     const dr = await api("/api/default-roots").catch(() => ({roots: []}));
     (dr.roots || []).forEach(r => addRootRow(r.address, r.token));
@@ -1276,6 +1307,8 @@ async function openNew() {
       : `<option value="">（版本仓库为空——请管理员投放 zip 后再建 agent）</option>`;
     $("#f-port").innerHTML = `<option value="">自动分配</option>` +
       ps.ports.map(p => `<option value="${p}">${p}</option>`).join("");
+    $("#f-timezone").innerHTML = `<option value="">缺省（目标机系统时区${scope === "local" && _tzDefault ? "：" + esc(_tzDefault) : ""}）</option>` +
+      _tzZones.map(z => `<option value="${esc(z)}">${esc(z)}</option>`).join("");
     // 缺省运行时预选（[manager].default_runtime；非法值由后端同样兜底 systemd）
     const drt = (vs.default_runtime || "").trim();
     $("#f-runtime").value = (drt === "docker" || drt === "bare") ? drt : "systemd";
@@ -1301,6 +1334,7 @@ async function createBlank() {
   // 显式选择必须原样上送（systemd 也发）——省略字段时后端回落
   // [manager].default_runtime（本机现配 docker），选「系统」会静默建成容器
   const rt = $("#f-runtime").value; if (rt) body.runtime = rt;
+  const tz = $("#f-timezone").value.trim(); if (tz) body.timezone = tz;
   $("#btn-create").disabled = true; $("#f-err").textContent = "";
   const target = scope;
   try {
@@ -1960,6 +1994,13 @@ async function openEdit(id) {
     $rt.title = rtActive ? "当前正在运行：切换须先「停止」（停止 → 改参 → 启动）"
                          : "切换须先「停止」：停止 → 改参 → 启动（切换后不自动启动）";
     $("#e-port").value = s.port;   // 创建后固定，只读展示（对外联络 = ip+port）
+    // 时区：注册表有 timezone 键（新创建）则预选；老实例无键 → 空档「跟随管理面默认」
+    await _ensureTzZones();
+    const curTz = s.timezone || "";
+    $("#e-timezone").innerHTML =
+      (curTz ? "" : `<option value="">跟随管理面默认（未单独设置）</option>`) +
+      _tzZones.map(z => `<option value="${esc(z)}">${esc(z)}</option>`).join("");
+    if (curTz) $("#e-timezone").value = curTz;
     try {
       _brainsPool = await api("/api/brains");   // 每次重取，别用新建对话框的旧池
       renderBrainChecks("#e-brains", s.brains || []);
@@ -1969,6 +2010,7 @@ async function openEdit(id) {
       editBrainsOk = false;
     }
     $("#e-err").textContent = "";
+    switchEditTab("main");   // 每次打开回主页签
     dlgEdit.showModal();
   } catch (e) { alert(e.message); }
 }
@@ -2035,6 +2077,8 @@ async function saveEdit() {
   }
   const rt = $("#e-runtime").value;
   if (rt !== (editCur.runtime || "systemd")) body.runtime = rt;
+  const newTz = $("#e-timezone").value;   // 空档 = 跟随管理面默认/未设置——不提交
+  if (newTz && newTz !== (editCur.timezone || "")) body.timezone = newTz;
   // runtime 切换不参与 needRestart 逻辑：后端要求停止态（运行中给 400 提示），
   // 切换成功后用户手动「▶ 启动」
   const needRestart = body.expose !== !!editCur.expose;
@@ -2051,7 +2095,10 @@ async function saveEdit() {
       : `/api/remote/agents/${id}?host=${encodeURIComponent(scope)}&apply_restart=${applyRestart}`;
     const r = await api(path, {method: "PATCH", body: JSON.stringify(body)});
     dlgEdit.close();
-    if (r.brains_effective === "next_breath") alert("大脑已保存——下次呼吸生效（不重启）");
+    const nb = [];
+    if (r.brains_effective === "next_breath") nb.push("大脑");
+    if (r.timezone_effective === "next_breath") nb.push("时区");
+    if (nb.length) alert(nb.join("、") + "已保存——下次呼吸生效（不重启）");
     refresh(); loadDetail();
   } catch (e) { $("#e-err").textContent = e.message; }
   finally { $("#btn-edit-save").disabled = false; }
