@@ -21,9 +21,9 @@ from typing import Any
 from .config import get_config
 
 # 渲染进 agent config.toml 时允许透传的可选字段（v2 config 认识的）
-# （no_think_dialect 已随内核 v2.9.73 语义键层退役——且它从未与内核字段名
-# no_think_extra 对齐过，双死键）
-_OPTIONAL_FIELDS = ("temperature", "timeout", "tier", "price_prompt", "price_completion",
+# （no_think_dialect 已随内核 v2.9.73 语义键层退役；tier 随内核 v2.9.78 档位
+# 退役——池不分档，配置序就是经济排序）
+_OPTIONAL_FIELDS = ("temperature", "timeout", "price_prompt", "price_completion",
                     "context_window", "vision")
 
 # 老名 → 新名（池条目改名的一次性别名）：厂商段展开为多模型平级条目后，
@@ -39,7 +39,7 @@ def _load_pool() -> dict[str, dict]:
     """加载密钥池：一家厂商一个 [brains.X] 段。
 
     `models = [...]`（可选）：该厂商段展开为**每模型一个平级池条目**——
-    条目名 = 模型名（模型名自带厂商前缀），api_key/base_url/tier/temperature/
+    条目名 = 模型名（模型名自带厂商前缀），api_key/base_url/temperature/
     context_window/note/price 等其余字段继承厂商段，模型间不分级。没有
     models 的厂商段照旧单条目（名字 = 段名，model = 单值）。"""
     f: Path = get_config().brains_file
@@ -169,7 +169,7 @@ def _section(segs: list[str]) -> str:
 
 
 def render_brain_blocks(chosen: list[str]) -> list[str]:
-    """每个所选大脑一个 [brains.<name>] 块（含 note/economy 提示注释、
+    """每个所选大脑一个 [brains.<name>] 块（含 note 提示注释、
     api_key/base_url/model、_OPTIONAL_FIELDS 透传，块尾 "" 空行）。
 
     chosen 已去重保序。render_agent_config（出生配置）与 agentops 的
@@ -180,19 +180,12 @@ def render_brain_blocks(chosen: list[str]) -> list[str]:
         spec = pool[name]
         lines.append(_section(["brains", name]))
         # 面向智能体的使用提示（渲染注释通道，内核解析值不受影响）：note 是
-        # 该脑特有事实（如"免费（自托管）"）；economy 档再补一条档位通用提示
-        # （上下文受限、子 agent/批量任务优先）。"免费"不是档位的定义，各家
-        # 脑用 note 自述，代码不替它说。
+        # 该脑特有事实（如"免费（自托管）"）——粗活/难活的指引各家脑用 note
+        # 自述，代码不替它说（tier 档位已随内核 v2.9.78 退役，池=配置序）。
         note = spec.get("note")
         if isinstance(note, str) and note.strip():
             for ln in note.strip().splitlines():
                 lines.append(f"# {ln.strip()}")
-        if str(spec.get("tier") or "") == "economy":
-            win = spec.get("context_window")
-            lim = (f"（上限 {int(win)} tokens）"
-                   if isinstance(win, (int, float)) and int(win) > 0 else "")
-            lines.append(f"# 经济档（tier=economy）：上下文受限{lim}。")
-            lines.append("# 子 agent 与批量粗活（摘要/分类/记忆分析）优先走这家；长会话主回路不适合。")
         lines.append(f"api_key = {_q(spec.get('api_key', ''))}")
         lines.append(f"base_url = {_q(spec.get('base_url', ''))}")
         lines.append(f"model = {_q(spec.get('model', ''))}")
