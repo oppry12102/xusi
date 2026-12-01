@@ -364,6 +364,24 @@ def write_birth_three(home: Path, mission: str, instance_id: str,
                      encoding="utf-8")
         p.chmod(0o600)
         lines.append(f"根智能体.json ✓ {len(roots)} 根（600）")
+    # 地址簿（.peers.json）：缺省带两个常驻角色 admin（local:outbox）+ root
+    # （引路星，含 token → 600）——「发信=填 id+内容」从第一天就统一（v2.103）
+    p = pb / ".peers.json"
+    if p.exists():
+        lines.append(".peers.json    已存在，未覆写")
+    else:
+        peers = {"admin": {"address": "local:outbox", "name": "管理员（本机管理面，"
+                           "经 outbox 收信）", "resident": True}}
+        for r in (roots or []):
+            if r.get("role") == "root" and r.get("address") and r.get("token"):
+                peers["root"] = {"address": r["address"].rstrip("/"),
+                                 "token": r["token"],
+                                 "name": r.get("name", "引路星"), "resident": True}
+                break
+        p.write_text(json.dumps({"peers": peers}, ensure_ascii=False, indent=1),
+                     encoding="utf-8")
+        p.chmod(0o600)
+        lines.append(f".peers.json    ✓ {len(peers)} 常驻条目（admin/root，600）")
     return lines
 
 
