@@ -547,7 +547,7 @@ def _init_workspace(rec: dict, src_ver: str, roots: list | None = None,
                              rec["id"].removeprefix("agent-"), roots)
 
 
-_BIRTH_FILES = ("初心.md", "我的身份.md", "根智能体.json")
+_BIRTH_FILES = ("初心.md", "我的身份.md")  # 根智能体.json 已退役（v2.105：根凭据走 config [provision.roots]）
 
 
 def birth_three_report(agent_id: str) -> list[str]:

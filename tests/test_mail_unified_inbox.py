@@ -29,12 +29,16 @@ def test_mail_three_landings(fake_agent):
     assert lines[0]["from"] == "admin"
     assert lines[0]["text"] == "测试信正文"
     assert lines[0]["at"].endswith("Z")
-    # ②③ facts：mail 审计行 + bell 醒铃行成对
+    # ② facts：mail 审计行 from=admin（v2.103 起信不再按铃——mail 行自己唤醒，
+    #    铃回归事件专属）
     db = sqlite3.connect(fake_agent / "data" / "facts.db")
     types = [r[0] for r in db.execute("SELECT type FROM facts ORDER BY n")]
     assert types.count("mail") == 1
-    assert types.count("bell") == 1
-    assert types.index("bell") > types.index("mail")  # 先落信后敲铃
+    assert types.count("bell") == 0
+    body = [json.loads(r[0]) for r in db.execute(
+        "SELECT body FROM facts WHERE type='mail'")][0]
+    assert body["from"] == "admin"
+    assert body["text"] == "测试信正文"
 
 
 def test_mail_empty_rejected(fake_agent):

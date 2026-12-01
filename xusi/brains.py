@@ -275,8 +275,26 @@ def render_agent_config(mission: str, brains: list[str], budgets: dict | None = 
         if dropped:
             lines.append(f"# 这些键已由内核接管/移除，渲染时忽略：{', '.join(dropped)}")
         lines.append("")
-    # [[roots]] 不再渲染（死键清偿，见上）——根交割走 write_birth_three 的
-    # playbook/根智能体.json。
+    # [[roots]] 不再渲染（死键清偿，见上）——但 v2.105 起根凭据走 config
+    # [provision.roots]（内核首启物化进 workspace/peers.json["root"] 的运营
+    # 输入面；不是死键——内核启动物化读它）。出生记录文件 根智能体.json 退役。
+    if roots:
+        lines.append("# [provision] 出生供给段（内核首启物化的输入面，物化后即弃读）：")
+        lines.append("[provision]")
+        lines.append("")
+        for r in roots:
+            addr = str(r.get("address") or "").rstrip("/")
+            tok = str(r.get("token") or "")
+            if not addr or not tok:
+                continue
+            lines.append("[[provision.roots]]")
+            lines.append(f"address = {_q(addr)}")
+            lines.append(f"token = {_q(tok)}")
+            if r.get("name"):
+                lines.append(f"name = {_q(str(r['name']))}")
+            if r.get("role"):
+                lines.append(f"role = {_q(str(r['role']))}")
+            lines.append("")
     # 附加配置（可选）：管理员自由 TOML 原样追加（逃生舱，见模块 docstring）
     extra = (extra_config or "").strip()
     if extra:
@@ -356,14 +374,8 @@ def write_birth_three(home: Path, mission: str, instance_id: str,
     elif (instance_id or "").strip():
         p.write_text(_ID_CARD_TEMPLATE.format(id=instance_id), encoding="utf-8")
         lines.append(f"我的身份.md   ✓ id={instance_id}")
-    p = pb / "根智能体.json"
-    if p.exists():
-        lines.append("根智能体.json 已存在，未覆写")
-    elif roots:
-        p.write_text(json.dumps({"roots": list(roots)}, ensure_ascii=False, indent=1),
-                     encoding="utf-8")
-        p.chmod(0o600)
-        lines.append(f"根智能体.json ✓ {len(roots)} 根（600）")
+    # 根智能体.json 已退役（v2.105+）：根凭据走 config [provision.roots] 由内核
+    # 首启物化进 workspace/peers.json["root"]——出生记录不再单独写文件。
     return lines
 
 

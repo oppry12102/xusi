@@ -22,16 +22,14 @@ def _write(home, mission="测试使命：守住一线。", instance_id="ab12", r
 def test_three_written_with_shapes(tmp_path):
     roots = [{"address": "http://www.oppry.com:8400", "token": "rt-test"}]
     lines = _write(tmp_path, roots=roots)
-    assert len(lines) == 3
+    assert len(lines) == 2   # 根智能体.json 已退役（根凭据走 config [provision.roots]）
     xin = (tmp_path / "workspace/playbook/初心.md").read_text(encoding="utf-8")
     assert xin == "测试使命：守住一线。\n"
     card = (tmp_path / "workspace/playbook/我的身份.md").read_text(encoding="utf-8")
     m = _ID_RE.search(card)
     assert m and m.group(1) == "ab12"
-    rj = json.loads((tmp_path / "workspace/playbook/根智能体.json").read_text(encoding="utf-8"))
-    assert rj == {"roots": roots}
-    mode = stat.S_IMODE((tmp_path / "workspace/playbook/根智能体.json").stat().st_mode)
-    assert mode == 0o600
+    # 根智能体.json 不再单独写（退役为出生记录；运营凭据进地址簿）
+    assert not (tmp_path / "workspace/playbook/根智能体.json").exists()
 
 
 def test_idempotent_never_overwrite(tmp_path):
@@ -51,7 +49,22 @@ def test_empty_values_skip(tmp_path):
     assert lines == []
     assert not (tmp_path / "workspace/playbook/初心.md").exists()
     assert not (tmp_path / "workspace/playbook/我的身份.md").exists()
-    assert not (tmp_path / "workspace/playbook/根智能体.json").exists()
+
+
+def test_render_provision_roots(tmp_path, monkeypatch):
+    """[provision.roots] 出生供给段：roots 渲染进 config.toml 供内核首启物化。"""
+    from xusi import brains as _br
+    monkeypatch.setattr(_br, "_load_pool",
+                        lambda: {"deepseek": {"api_key": "k", "base_url": "http://x",
+                                              "model": "m"}})
+    text = _br.render_agent_config(
+        "m", ["deepseek"],
+        roots=[{"address": "http://www.oppry.com:8400", "token": "rt-x",
+                "name": "引路星", "role": "root"}])
+    assert "[provision]" in text
+    assert "[[provision.roots]]" in text
+    assert 'address = "http://www.oppry.com:8400"' in text
+    assert 'token = "rt-x"' in text
 
 
 def test_mkdir_deep(tmp_path):
