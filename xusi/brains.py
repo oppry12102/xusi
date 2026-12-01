@@ -275,7 +275,7 @@ def render_agent_config(mission: str, brains: list[str], budgets: dict | None = 
         if dropped:
             lines.append(f"# 这些键已由内核接管/移除，渲染时忽略：{', '.join(dropped)}")
         lines.append("")
-    # [[roots]] 不再渲染（死键清偿，见上）——但 v2.105 起根凭据走 config
+    # [[roots]] 不再渲染（死键清偿，见上）——但 v2.9.105 起根凭据走 config
     # [provision.roots]（内核首启物化进 workspace/peers.json["root"] 的运营
     # 输入面；不是死键——内核启动物化读它）。出生记录文件 根智能体.json 退役。
     if roots:
@@ -374,7 +374,7 @@ def write_birth_three(home: Path, mission: str, instance_id: str,
     elif (instance_id or "").strip():
         p.write_text(_ID_CARD_TEMPLATE.format(id=instance_id), encoding="utf-8")
         lines.append(f"我的身份.md   ✓ id={instance_id}")
-    # 根智能体.json 已退役（v2.105+）：根凭据走 config [provision.roots] 由内核
+    # 根智能体.json 已退役（v2.9.105+）：根凭据走 config [provision.roots] 由内核
     # 首启物化进 workspace/peers.json["root"]——出生记录不再单独写文件。
     return lines
 

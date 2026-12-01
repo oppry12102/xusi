@@ -547,7 +547,7 @@ def _init_workspace(rec: dict, src_ver: str, roots: list | None = None,
                              rec["id"].removeprefix("agent-"), roots)
 
 
-_BIRTH_FILES = ("初心.md", "我的身份.md")  # 根智能体.json 已退役（v2.105：根凭据走 config [provision.roots]）
+_BIRTH_FILES = ("初心.md", "我的身份.md")  # 根智能体.json 已退役（v2.9.105：根凭据走 config [provision.roots]）
 
 
 def birth_three_report(agent_id: str) -> list[str]:
@@ -1419,7 +1419,7 @@ def _kernel_version(home: Path) -> tuple[int, ...] | None:
 
 def mail(agent_id: str, text: str) -> dict:
     """给大脑投信（2026-11-25 统一收信面案，见 docs/proposal-admin-mail-unified-inbox.md；
-    2026-12-01 v2.103 统一模型：inbound 信只有 mail 一种行，铃回归事件专属）。
+    2026-12-01 v2.9.103 统一模型：inbound 信只有 mail 一种行，铃回归事件专属）。
 
     两行落点，各司其职：
     一、信本体 = workspace/inbox.jsonl 一行 {"at","from":"admin","text"}——
@@ -1448,7 +1448,7 @@ def mail(agent_id: str, text: str) -> dict:
                         "from": "admin", "text": text}, ensure_ascii=False)
     with open(inbox, "a", encoding="utf-8") as f:
         f.write(line + "\n")
-    # ② 唤醒：v2.103 起信不再按铃——mail 行自己唤醒（daemon 唤醒谓词认 mail 行，
+    # ② 唤醒：v2.9.103 起信不再按铃——mail 行自己唤醒（daemon 唤醒谓词认 mail 行，
     #    驻留只穿 from=admin）；铃回归事件专属（工人完工/锁死等）
     audit("agent.mail", agent=agent_id, chars=len(text))
     ver = _kernel_version(home)

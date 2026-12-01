@@ -29,7 +29,7 @@ def test_mail_three_landings(fake_agent):
     assert lines[0]["from"] == "admin"
     assert lines[0]["text"] == "测试信正文"
     assert lines[0]["at"].endswith("Z")
-    # ② facts：mail 审计行 from=admin（v2.103 起信不再按铃——mail 行自己唤醒，
+    # ② facts：mail 审计行 from=admin（v2.9.103 起信不再按铃——mail 行自己唤醒，
     #    铃回归事件专属）
     db = sqlite3.connect(fake_agent / "data" / "facts.db")
     types = [r[0] for r in db.execute("SELECT type FROM facts ORDER BY n")]
