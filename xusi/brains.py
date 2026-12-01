@@ -228,10 +228,11 @@ def render_agent_config(mission: str, brains: list[str], budgets: dict | None = 
     max_seconds/max_context_tokens 收到也渲染不进配置）。
 
     mission / instance_id / roots（出生供给）：渲染进 config 的 [provision] 段——
-    内核首启物化成世界里的文件（使命 → playbook/初心.md；id → playbook/我的身份.md
-    + 地址簿 my_id；根 → 地址簿 root 条目；已存在的文件不覆写）。管理面只写
+    内核首启物化成世界里的文件（使命 → playbook/初心.md；id → 地址簿 my_id；
+    根 → 地址簿根条目，一个根一条；已存在的文件不覆写）。管理面只写
     config.toml，**不往 workspace/ 写任何文件**（2026-12-02：此前直写初心/身份卡
-    的 write_birth_three 已退役——内核 v2.9.104 起自己会做）。
+    的 write_birth_three 已退役——内核 v2.9.104 起自己会做；v2.9.117 起内核也
+    不再写身份卡：号只在地址簿 peers.json 这一份）。
 
     extra_config（可选）：管理员手写的自由 TOML（[amem] 等内核可选段
     或未来新段）原样追加到文件末尾——xusi 不必追踪内核每个新配置段。
@@ -251,7 +252,7 @@ def render_agent_config(mission: str, brains: list[str], budgets: dict | None = 
         "# 本文件由墟司（xusi 管理面）在创建时渲染一次——出生配置。",
         "# 此后归你（agent）自治：调预算请直接编辑（内核每个大循环热重载，无需",
         "# 重启；改前建议自行备份）。方向/使命改 playbook/初心.md（内核热重载），",
-        "# 身份在 playbook/我的身份.md。例外：大脑段 [brain] + [brains.*]",
+        "# 身份号在 workspace/peers.json 的 my_id。例外：大脑段 [brain] + [brains.*]",
         "# 由管理面改参按密钥池重渲染——你在这两段里的手改会被覆盖（下次呼吸生效）。",
         "# 新大脑的 api_key 可经管理邮箱向管理员索取。",
         "# ═══════════════════════════════════════════════════════════════════",
@@ -289,7 +290,7 @@ def render_agent_config(mission: str, brains: list[str], budgets: dict | None = 
         _prov.append(f"id = {_q(_iid)}")
     if _prov or roots:
         lines.append("# [provision] 出生供给段（内核首启物化的输入面：使命 → playbook/初心.md、")
-        lines.append("# id → playbook/我的身份.md + 地址簿 my_id、根 → 地址簿 root 条目；")
+        lines.append("# id → 地址簿 my_id、根 → 地址簿根条目（一个根一条）；")
         lines.append("# 已存在的文件不覆写）：")
         lines.append("[provision]")
         lines.extend(_prov)

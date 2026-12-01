@@ -94,7 +94,7 @@ curl -X POST http://SERVER:8601/api/agents \
   必须都在密钥池且已配 key。池条目 = 模型名（厂商段 `models = [...]` 展开为
   每模型一个平级条目，如 deepseek-v4-pro / glm-5.3-flash；不分级）
 - `source_version`：缺省 = 仓库最新版（解压成实例私有副本）；versions/ 是源码唯一
-  事实源，仓库为空时创建报错。**创建地板**：新建只认 ≥ 2.9.116（出生供给经
+  事实源，仓库为空时创建报错。**创建地板**：新建只认 ≥ 2.9.117（出生供给经
   config `[provision]` 由内核物化 + `serve --no-console`）——更低版本创建即 400；
   升级目标 / 备份恢复仍用 ≥ 2.7.80
 - `console`（可选，缺省 false）：起不起内核自带的观察台（HTTP 管理页）。缺省关：

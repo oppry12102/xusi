@@ -52,7 +52,8 @@ agent 侧的凭证（自建服务、根目录等）全部由 agent 自己管理�
 
 **xusi 只写 config.toml，不往 agent 的 workspace/ 写任何文件**（2026-12-02）：使命
 `[provision].mission`、身份号 `[provision].id`、根 `[provision.roots]` 三样全走
-内核已有的首启物化（初心.md / 我的身份.md / 地址簿 peers.json）。新建 agent 缺省
+内核已有的首启物化（初心.md / 地址簿 peers.json——身份号与根都在地址簿，不另写
+身份文件）。新建 agent 缺省
 **不带内核观察台**（`serve --no-console`，不绑端口）——事件流、守护状态、会话、
 Boot、邮箱由 xusi 直接读 agent 的落盘文件呈现；要 HTTP 管理页在改参数里打开。
 
@@ -145,7 +146,7 @@ xusi/
   **切换 = 停止 → 改参 → 启动**（状态全在实例目录——含 launcher/源码/`.venv`，
   只换进程载体）；容器镜像 fleet 共享（`xuseek:<version>`）且与实例内容解耦，
   升级内核不重建镜像。前置、目录布局与排障见 `docs/container-runtime.md`。
-- **创建地板**：新建只认 xuseek-v2 ≥ 2.9.116（出生供给经 config `[provision]`
+- **创建地板**：新建只认 xuseek-v2 ≥ 2.9.117（出生供给经 config `[provision]`
   由内核物化 + `serve --no-console`）——更低版本一律拒绝；升级目标 / 备份恢复
   仍用旧地板 ≥ 2.7.80。
 - **起号查重**：id 由 xusi 起（`agent-<4-hex>`，即目录名 / 容器名），起号前先查

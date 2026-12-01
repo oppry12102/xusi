@@ -67,6 +67,8 @@ def test_render_provision_full(tmp_path, monkeypatch):
     assert cfg["provision"]["roots"] == [{"address": ROOT["address"], "token": "rt-x",
                                           "name": "引路星"}]
     assert cfg["brain"]["default"] == "deepseek"
+    # 出生配置里不再指「身份卡」（内核 v2.9.117：号只在地址簿 peers.json 的 my_id）
+    assert "我的身份" not in text and "my_id" in text
 
 
 def test_render_provision_escapes(tmp_path, monkeypatch):
@@ -96,7 +98,7 @@ def test_xusi_never_writes_workspace(tmp_path, monkeypatch):
     home = _Cfg(tmp_path).instance_home("agent-ab12")
     rec = {"id": "agent-ab12", "mission": "测试使命", "brains": ["deepseek"],
            "budgets": {}, "timezone": ""}
-    agentops._init_workspace(rec, "v2.9.116", [ROOT], "")
+    agentops._init_workspace(rec, "v2.9.117", [ROOT], "")
     cfg = tomllib.loads((home / "config.toml").read_text(encoding="utf-8"))
     assert cfg["provision"]["id"] == "ab12" and cfg["provision"]["mission"] == "测试使命"
     assert not (home / "workspace").exists()
@@ -142,7 +144,7 @@ def _mock_create_env(monkeypatch, tmp_path, taken={"beef"}):
     store = {}
     calls = []
     monkeypatch.setattr(agentops, "get_config", lambda: _Cfg(tmp_path))
-    monkeypatch.setattr(agentops, "_resolve_source_choice", lambda v: "v2.9.116")
+    monkeypatch.setattr(agentops, "_resolve_source_choice", lambda v: "v2.9.117")
     monkeypatch.setattr(agentops.dockerctl, "docker_available", lambda: (True, ""))
     monkeypatch.setattr(agentops.registry, "file_lock", contextlib.nullcontext)
     monkeypatch.setattr(agentops.registry, "get_agent", lambda aid: store.get(aid))
@@ -206,9 +208,9 @@ def test_compose_render_console_on_off(tmp_path):
     src = tmp_path / "xuseek"
     src.mkdir()
     on = dockerctl._render_compose("u", src, tmp_path, "127.0.0.1", 8765,
-                                    "v2.9.116", console=True)
+                                    "v2.9.117", console=True)
     off = dockerctl._render_compose("u", src, tmp_path, "127.0.0.1", 8765,
-                                    "v2.9.116", console=False)
+                                    "v2.9.117", console=False)
     assert '["serve", "--host", "127.0.0.1", "--port", "8765"]' in on
     assert "/v1/health" in on and "healthcheck:" in on
     assert '["serve", "--no-console"]' in off
@@ -256,7 +258,7 @@ def test_wait_ready_without_console(tmp_path, monkeypatch):
 
 def test_patch_console(tmp_path, monkeypatch):
     store = {"agent-ab12": {"id": "agent-ab12", "name": "x", "mission": "m", "brains": [],
-                           "port": 1, "console": True, "source_version": "v2.9.116",
+                           "port": 1, "console": True, "source_version": "v2.9.117",
                            "expose": False}}
     monkeypatch.setattr(agentops, "get_agent_or_404", lambda aid: dict(store[aid]))
     monkeypatch.setattr(agentops.registry, "update_agent",

@@ -595,7 +595,7 @@ def _init_workspace(rec: dict, src_ver: str, roots: list | None = None,
     - 从版本仓库解压源码到实例私有副本（instances/<id>/xuseek/）
     - 渲染 config.toml（含所选大脑与 key、出生供给 [provision]）——出生配置，
       唯一一次。**不往 workspace/ 写任何文件**：使命 / 身份 / 根凭据由内核首启
-      物化（playbook/初心.md、我的身份.md、地址簿 peers.json），其余 workspace
+      物化（playbook/初心.md、地址簿 peers.json——号与根都在簿里），其余 workspace
       内容也归内核启动时自建
 
     失败抛 AgentError，由 create_agent 的统一 try/except 回滚（home 仍可能存在，
