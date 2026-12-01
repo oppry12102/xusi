@@ -227,9 +227,11 @@ def render_agent_config(mission: str, brains: list[str], budgets: dict | None = 
     限额段恒为 [limits] max_rounds（内核地板起 [agent] 三段已删除，
     max_seconds/max_context_tokens 收到也渲染不进配置）。
 
-    roots（可选）：渲染 [[roots]] 数组表。注意：config 里这段在新内核（≥v2.9.3x
-    文件即一切）是死键、不会被交割——真正的交付物由 write_birth_three 在创建时
-    直写 workspace/playbook/根智能体.json；此处渲染仅为旧内核兼容留存。
+    mission / instance_id / roots（出生供给）：渲染进 config 的 [provision] 段——
+    内核首启物化成世界里的文件（使命 → playbook/初心.md；id → playbook/我的身份.md
+    + 地址簿 my_id；根 → 地址簿 root 条目；已存在的文件不覆写）。管理面只写
+    config.toml，**不往 workspace/ 写任何文件**（2026-12-02：此前直写初心/身份卡
+    的 write_birth_three 已退役——内核 v2.9.104 起自己会做）。
 
     extra_config（可选）：管理员手写的自由 TOML（[amem] 等内核可选段
     或未来新段）原样追加到文件末尾——xusi 不必追踪内核每个新配置段。
@@ -275,13 +277,24 @@ def render_agent_config(mission: str, brains: list[str], budgets: dict | None = 
         if dropped:
             lines.append(f"# 这些键已由内核接管/移除，渲染时忽略：{', '.join(dropped)}")
         lines.append("")
-    # [[roots]] 不再渲染（死键清偿，见上）——但 v2.9.105 起根凭据走 config
-    # [provision.roots]（内核首启物化进 workspace/peers.json["root"] 的运营
-    # 输入面；不是死键——内核启动物化读它）。出生记录文件 根智能体.json 退役。
-    if roots:
-        lines.append("# [provision] 出生供给段（内核首启物化的输入面，物化后即弃读）：")
+    # 出生供给段 [provision]：使命 / id / 根凭据——内核首启物化的输入面
+    # （物化后即弃读；文件已存在不覆写）。根凭据不再单独落出生记录文件
+    # （根智能体.json 已退役，v2.9.105 起）。
+    _prov = []
+    _m = (mission or "").strip()
+    if _m:
+        _prov.append(f"mission = {_q(_m)}")
+    _iid = (instance_id or "").strip()
+    if _iid:
+        _prov.append(f"id = {_q(_iid)}")
+    if _prov or roots:
+        lines.append("# [provision] 出生供给段（内核首启物化的输入面：使命 → playbook/初心.md、")
+        lines.append("# id → playbook/我的身份.md + 地址簿 my_id、根 → 地址簿 root 条目；")
+        lines.append("# 已存在的文件不覆写）：")
         lines.append("[provision]")
+        lines.extend(_prov)
         lines.append("")
+    if roots:
         for r in roots:
             addr = str(r.get("address") or "").rstrip("/")
             tok = str(r.get("token") or "")
@@ -318,10 +331,9 @@ def write_agent_config(home: Path, mission: str, brains: list[str],
     """渲染并写入 <home>/config.toml（chmod 600，含 api_key）。
 
     只在创建时调用——出生配置，首写即终写；此后该文件归 agent 自治，
-    xusi 不再读回、不再重渲染。mission/instance_id/roots 参数保留签名但
-    不再渲染（2026-11-23 死键清偿：id 从 playbook/我的身份.md 来、方向从
-    初心.md 来、根交割从根智能体.json 来，三者由 write_birth_three 直写）。
-    """
+    xusi 不再读回、不再重渲染（大脑段的改参手术除外）。mission / instance_id /
+    roots 渲染进 [provision]（见 render_agent_config）——这是管理面交给新 agent
+    的全部出生供给，不另写 workspace/。"""
     text = render_agent_config(mission, brains, budgets,
                                display_timezone=display_timezone,
                                instance_id=instance_id,
@@ -330,53 +342,6 @@ def write_agent_config(home: Path, mission: str, brains: list[str],
     p.write_text(text, encoding="utf-8")
     p.chmod(0o600)
     return p
-
-
-# ── 出生三件：内核契约是「管理员直接写 workspace/playbook/ 下的文件，机器一份
-#    都不代写」（xuseek2 config.py 死键表 + cli._preflight）。管理面就是管理员
-#    的手——创建时在此直写，履行的正是这个职责。config.toml 里的
-#    mission/instance_id/[[roots]] 照旧渲染仅为旧内核兼容，新内核不读。
-
-# 身份卡模板：id 行形状 = 内核 _ID_RE（id：`hex`）契约，逐字勿改
-# （xuseek2 seed.py 两处 _my_id() 按此抠号，抠不到 = 空号）。
-_ID_CARD_TEMPLATE = """# 我的身份
-
-- id：`{id}` —— 终身不变
-- 名字：自己起（随便改、可重复）——给人看；交互从不经过它（交互认 id 与地址）。
-- 全称写法：`{id}@根id`——跨根引用与长期落账用；@ 后=你登记的根自述里的
-  id 字段（按根智能体.json 的地址现取现读，勿抄任何示例号），是户口标注，
-  不是 id 的一部分。
-- 撞号换 id：根目录退回「id 已占」时，请管理员改 config.toml 的 instance_id 为新号、
-  删本文件、重启；首信附「formerly {id}」。目录名、地址、服务都不用动。
-"""
-
-
-def write_birth_three(home: Path, mission: str, instance_id: str,
-                      roots: list | None = None) -> list[str]:
-    """创建/修复时直写出生三件到 <home>/workspace/playbook/，返回可读核对行。
-
-    幂等：任一件已存在一律不覆写（adopt / restore / 重复 repair 场景不受伤）。
-    mission 或 instance_id 为空、roots 为空 → 对应件跳过（内核明说三件都可以
-    没有，缺件不报错）。根智能体.json 含 token → chmod 600。
-    """
-    pb = home / "workspace" / "playbook"
-    pb.mkdir(parents=True, exist_ok=True)
-    lines: list[str] = []
-    p = pb / "初心.md"
-    if p.exists():
-        lines.append("初心.md      已存在，未覆写")
-    elif (mission or "").strip():
-        p.write_text(mission.strip() + "\n", encoding="utf-8")
-        lines.append(f"初心.md      ✓ {len(mission.strip())} 字")
-    p = pb / "我的身份.md"
-    if p.exists():
-        lines.append("我的身份.md   已存在，未覆写")
-    elif (instance_id or "").strip():
-        p.write_text(_ID_CARD_TEMPLATE.format(id=instance_id), encoding="utf-8")
-        lines.append(f"我的身份.md   ✓ id={instance_id}")
-    # 根智能体.json 已退役（v2.9.105+）：根凭据走 config [provision.roots] 由内核
-    # 首启物化进 workspace/peers.json["root"]——出生记录不再单独写文件。
-    return lines
 
 
 def probe_brain(spec: dict, timeout: float = 30.0) -> dict:

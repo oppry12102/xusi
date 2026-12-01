@@ -42,9 +42,10 @@ def api_agents_create(req: CreateAgentReq, _rec: dict = Depends(require_admin)) 
     return agentops.create_agent(
         req.name, req.mission, req.brains, expose=req.expose, port=req.port,
         budgets=req.budgets, note=req.note, source_version=req.source_version,
-        roots=[r.model_dump() for r in req.roots] if req.roots else None,
+        # roots 不给（None）= 缺省根（引路星）；显式 [] = 不接根
+        roots=([r.model_dump() for r in req.roots] if req.roots is not None else None),
         extra_config=req.extra_config, runtime=req.runtime or "",
-        timezone=req.timezone)
+        timezone=req.timezone, console=req.console)
 
 
 @router.get("/api/agents/{agent_id}")
@@ -58,8 +59,8 @@ async def api_agent_get(pair: tuple = Depends(require_agent)) -> JSONResponse:
 @router.patch("/api/agents/{agent_id}")
 async def api_agent_patch(req: PatchAgentReq, apply_restart: bool = False,
                           pair: tuple = Depends(require_admin_agent)) -> JSONResponse:
-    """改 agent 字段（簿记 + 进程层）。apply_restart=1 对 expose 立即重启生效
-    （port 创建后固定，PATCH 它返回 400）。"""
+    """改 agent 字段（簿记 + 进程层）。apply_restart=1 对 expose / console（观察台
+    开关）立即重启生效（port 创建后固定，PATCH 它返回 400）。"""
     changes = {k: v for k, v in req.model_dump().items() if v is not None}
     if not changes:
         raise HTTPException(400, "请求体里没有任何要修改的字段")
@@ -183,7 +184,8 @@ async def api_agent_boot(pair: tuple = Depends(require_agent)) -> JSONResponse:
 @router.get("/api/agents/{agent_id}/ui-url")
 async def api_agent_ui_url(pair: tuple = Depends(require_agent)) -> JSONResponse:
     """观测台直连入口（浏览器直连 agent 端口，不走管理面反代）：
-    返回 {port, token, expose, active}——token 缺失自动签发进
-    data/webui_tokens.json；host 由前端按浏览器视角拼。"""
+    返回 {port, token, expose, active, enabled}——token 缺失自动签发进
+    data/webui_tokens.json；host 由前端按浏览器视角拼。观察台关着（新 agent
+    缺省）→ enabled=false、token 空：没有入口，前端置灰并提示可改参打开。"""
     agent, _rec = pair
     return JSONResponse(await asyncio.to_thread(agentops.ui_url, agent["id"]))

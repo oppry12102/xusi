@@ -43,12 +43,18 @@ python3 -m xusi doctor       # 环境自检
   失效；删除 agent 记录即 token 消亡。API 响应永不回 token 明文
   （仅签发当次 `access_token_issued` 例外）。
 
-agent 侧的凭证（观察台、自建服务、根智能体等）全部由 agent 自己管理，xusi 不签
-不发不撤不碰——那是 xuseek 自家业务。例外之一：**详情页只读观察**（/v1/events、
-/v1/status）在 `data/webui_tokens.json` 缺失时，xusi 自动签发一枚 `xusi-observe`
-token 写进该文件（merge 不覆盖，内核免重启生效）；例外之二：**根智能体 token**
-（创建时按管理员输入经 `[[roots]]` 渲染进出生 config，内核首次启动一次性交割到
-`workspace/playbook/根智能体.json`，此后死键）——xusi 只是把它抄进出生配置的信使。
+agent 侧的凭证（自建服务、根目录等）全部由 agent 自己管理，xusi 不签不发不撤不碰
+——那是 xuseek 自家业务。两处例外：① **根目录凭据**（缺省引路星，`etc/xusi.toml`
+的 `[[default_roots]]`）——创建时写进出生 config 的 `[provision.roots]`，内核首启
+物化进 agent 的地址簿；xusi 只是把它写进出生配置的信使。② **观察台**只在该 agent
+开了内核观察台时才有：`data/webui_tokens.json` 缺失时 xusi 自动签发一枚
+`xusi-observe` token（merge 不覆盖，内核免重启生效）。
+
+**xusi 只写 config.toml，不往 agent 的 workspace/ 写任何文件**（2026-12-02）：使命
+`[provision].mission`、身份号 `[provision].id`、根 `[provision.roots]` 三样全走
+内核已有的首启物化（初心.md / 我的身份.md / 地址簿 peers.json）。新建 agent 缺省
+**不带内核观察台**（`serve --no-console`，不绑端口）——事件流、守护状态、会话、
+Boot、邮箱由 xusi 直接读 agent 的落盘文件呈现；要 HTTP 管理页在改参数里打开。
 
 **xusi 不再签发、不再撤销任何其它 agent 侧的 token。**
 
@@ -139,11 +145,15 @@ xusi/
   **切换 = 停止 → 改参 → 启动**（状态全在实例目录——含 launcher/源码/`.venv`，
   只换进程载体）；容器镜像 fleet 共享（`xuseek:<version>`）且与实例内容解耦，
   升级内核不重建镜像。前置、目录布局与排障见 `docs/container-runtime.md`。
-- **内核地板**：创建只认 xuseek-v2 ≥ 2.7.80（facts.db 事实账时代，上游修复版）
-  ——更低版本一律拒绝（旧 jsonl 邮箱/会话索引通道已退役）。
+- **创建地板**：新建只认 xuseek-v2 ≥ 2.9.116（出生供给经 config `[provision]`
+  由内核物化 + `serve --no-console`）——更低版本一律拒绝；升级目标 / 备份恢复
+  仍用旧地板 ≥ 2.7.80。
+- **起号查重**：id 由 xusi 起（`agent-<4-hex>`，即目录名 / 容器名），起号前先查
+  本机注册表 + 根目录（引路星）在册号；根目录问不到就不起号。
 - **暂停** = SIGSTOP 冻结大脑（它自起的后台服务继续跑；容器模式同语义——
   exec 进容器只冻 daemon 主进程）；停止/重启一律优雅停，轮边界把会话落盘后再退。
 - **改参边界**：管理面可改簿记（name/note）、暴露开关（expose，需重启）、
+  内核观察台开关（console，缺省关，需重启）、
   运行时（runtime——须停止态，切换后不自动启动）与大脑成员/默认
   （brains——手术式重渲染 config.toml 的 [brain]+[brains.*] 段，
   **下次呼吸生效、不重启**；其余段逐字节保留）。**端口创建后固定**——agent

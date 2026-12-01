@@ -544,10 +544,12 @@ def cmd_create(args) -> int:
             "budgets": json.loads(args.budgets) if args.budgets else None,
             "note": args.note or "",
             "source_version": args.source_version or "",
-            "roots": _parse_roots(args.roots) if args.roots else None,
+            "roots": (_parse_roots(args.roots) if args.roots != ["-"] else [])
+                     if args.roots else None,
             "extra_config": _arg_text(args.extra_config) if args.extra_config else "",
             "runtime": args.runtime or "",
             "timezone": args.timezone or "",
+            "console": bool(args.console),
         }
     try:
         r = agentops.create_agent(**body)
@@ -564,25 +566,8 @@ def cmd_create(args) -> int:
     print(f"  port          : {r['port']}")
     print(f"  runtime       : {r['runtime']}")
     print(f"  source        : {r.get('source_version', '')}")
-    for ln in agentops.birth_three_report(r["id"]):
-        print(ln)
-    return 0
-
-
-def cmd_repair_birth(args) -> int:
-    from . import agentops
-    try:
-        acts = agentops.repair_birth(args.agent_id)
-        rep = agentops.birth_three_report(args.agent_id)
-    except (agentops.AgentError, ValueError, TypeError, OSError) as e:
-        return _cli_agent_error(e)
-    if acts:
-        for ln in acts:
-            print(f"  补写 {ln}")
-    else:
-        print("  无缺件，未动笔")
-    for ln in rep:
-        print(ln)
+    print(f"  console       : {'开（观察台 :' + str(r['port']) + '）' if r.get('console') else '关（端口预留 ' + str(r['port']) + '；观察经管理面）'}")
+    print(f"  roots         : {len(r.get('roots') or [])} 个（出生供给 [provision]，内核首启物化）")
     return 0
 
 
@@ -628,6 +613,8 @@ def cmd_patch(args) -> int:
         changes["brains"] = [b.strip() for b in args.brains.split(",") if b.strip()]
     if args.expose is not None:
         changes["expose"] = args.expose.strip().lower() in ("on", "1", "true", "yes")
+    if getattr(args, "console", None) is not None:
+        changes["console"] = args.console.strip().lower() in ("on", "1", "true", "yes")
     if args.runtime:
         changes["runtime"] = args.runtime
     if args.timezone is not None:
@@ -635,7 +622,7 @@ def cmd_patch(args) -> int:
     if getattr(args, "access_token", None):
         changes["access_token"] = args.access_token
     if not changes:
-        print("error: 至少给一个可改字段（--brains/--name/--note/--expose/--runtime/--timezone/--access-token）",
+        print("error: 至少给一个可改字段（--brains/--name/--note/--expose/--console/--runtime/--timezone/--access-token）",
               file=sys.stderr)
         return 2
     try:
@@ -653,7 +640,8 @@ def cmd_patch(args) -> int:
         eff = f"（{r['brains_effective']}）" if r.get("brains_effective") else ""
         print(f"  brains : {' → '.join(r.get('brains', []))}{eff}")
     if r.get("restart_required"):
-        print("  expose 变更已保存——需重启生效（`xusi restart <id>`）")
+        what = "观察台开关" if "console" in changes else "expose"
+        print(f"  {what} 变更已保存——需重启生效（`xusi restart <id>`）")
     return 0
 
 
@@ -1013,11 +1001,11 @@ usage: xusi remote <cmd> [--on NAME] [参数...]
   brains    --on NAME                   推送控制端密钥池到远端（轮换 key / 池变更后）
   create    --on NAME <本地 create 参数>  在指定机器创建 agent（@file/--spec 自动上传）
   patch     --on NAME <agent-id> [--brains a,b] [--name X] [--note Y] [--expose on|off]
-            [--runtime systemd|docker|bare] 改参（brains 切换 / 簿记 / 运行时，同本地 patch）
+            [--console on|off] [--runtime systemd|docker|bare]
+            改参（brains 切换 / 簿记 / 运行时 / 观察台开关，同本地 patch）
   start|stop|pause|resume|restart|delete --on NAME <agent-id>
   mail      --on NAME <agent-id> <text>  投信（与 agent 的唯一写通道）
   mailbox   --on NAME <agent-id> [--limit N] [--box outbox|inbox]
-  repair-birth --on NAME <agent-id>  按注册表档案补写缺失的出生三件（幂等）
   observe-token --on NAME <agent-id> [--new]
   install   --on NAME                   新机接入：python3.12 + linger + 推代码 + 播种 brains
   adopt     --on NAME                   收编存量部署：升级 → 停 serve → 接管既有 agent
@@ -1107,9 +1095,6 @@ def cmd_remote(args) -> int:
     if rfn == "create":
         return _remote_one(hosts[0], lambda h: remote.remote_create(h, list(args.rest),
                                                                     timeout=900))
-    if rfn == "repair-birth":
-        return _remote_one(hosts[0], lambda h: remote.xusi_cmd(h, ["repair-birth"] + list(args.rest),
-                                                               timeout=300))
     return _remote_one(hosts[0], lambda h: remote.remote_agent_op(h, rfn, list(args.rest)))
 
 
@@ -1151,20 +1136,21 @@ def main() -> int:
     c_.add_argument("--brains", default="", help="逗号分隔，首个为默认大脑")
     c_.add_argument("--runtime", default="", help="systemd / docker / bare（缺省取配置默认）")
     c_.add_argument("--expose", action="store_true")
-    c_.add_argument("--port", type=int, default=None)
+    c_.add_argument("--port", type=int, default=None,
+                    help="观察台端口（缺省自动分配；端口照常预留——观察台关着时不用）")
+    c_.add_argument("--console", action="store_true",
+                    help="起内核自带的观察台（HTTP 管理页）；缺省不起——观察由管理面读 data/ 文件承担")
     c_.add_argument("--budgets", default=None, help="JSON 字符串")
     c_.add_argument("--note", default=None)
     c_.add_argument("--source-version", default=None)
     c_.add_argument("--roots", action="append", default=None,
-                    help="'ADDRESS TOKEN' 成对，可重复")
+                    help="'ADDRESS TOKEN' 成对，可重复；不给 = 缺省根（etc/xusi.toml "
+                         "[[default_roots]]，引路星）；'-' = 不接根")
     c_.add_argument("--extra-config", default=None, help="自由 TOML；@file 读文件")
     c_.add_argument("--timezone", default="",
                     help="IANA 时区名（如 Asia/Shanghai）；缺省 = xusi 宿主系统时区")
     c_.set_defaults(fn=cmd_create)
 
-    rb_ = sub.add_parser("repair-birth", help="按注册表档案补写缺失的出生三件（幂等，已存在不覆写）")
-    rb_.add_argument("agent_id")
-    rb_.set_defaults(fn=cmd_repair_birth)
 
     for op in ("start", "stop", "pause", "resume", "restart"):
         op_ = sub.add_parser(op, help=f"{op} agent")
@@ -1189,6 +1175,8 @@ def main() -> int:
     pt_.add_argument("--note", default=None)
     pt_.add_argument("--brains", default=None, help="逗号分隔（池条目名；老名自动升级）")
     pt_.add_argument("--expose", default=None, help="on/off")
+    pt_.add_argument("--console", default=None,
+                     help="on/off：内核观察台开关（改后需重启；内核须 ≥ 创建地板）")
     pt_.add_argument("--runtime", default=None, choices=("systemd", "docker", "bare"))
     pt_.add_argument("--timezone", default=None,
                      help="IANA 时区名（如 Asia/Shanghai）——改展示时区，下次呼吸生效")

@@ -152,7 +152,7 @@ def _image_tag(version: str) -> str:
 
 
 def _render_compose(unit: str, source_dir: Path, home: Path, host: str,
-                    port: int, version: str) -> str:
+                    port: int, version: str, console: bool = True) -> str:
     """渲染 compose.yaml（全绝对路径字面量、无 ${} 插值——文件自足可审计）。
 
     与内核 compose.example.yaml 的差异：build context 指实例私有副本
@@ -194,7 +194,22 @@ def _render_compose(unit: str, source_dir: Path, home: Path, host: str,
     stall_env = ""
     if cfg.stall_s > 0:
         stall_env = f"      XUSEEK_STALL_S: {_yq(str(cfg.stall_s))}\n"
-    health = f"curl -fsS http://127.0.0.1:{port}/v1/health || exit 1"
+    # 观察台开关（2026-12-02）：开 = serve --host/--port + HTTP 探活（端口进入
+    # 监听 = 预检已通过）；关（新 agent 缺省）= serve --no-console，不绑任何口——
+    # 就绪由 agentops._wait_ready 读内核落盘事实（data/stall_floor.json 更新）判定，
+    # 停滞由内核自带的看门狗自裁 + restart 策略兜底，故不配 healthcheck。
+    if console:
+        command = f'["serve", "--host", {_yq(host)}, "--port", {_yq(str(port))}]'
+        healthcheck = (
+            "    healthcheck:\n"
+            f"      test: [\"CMD-SHELL\", {_yq(f'curl -fsS http://127.0.0.1:{port}/v1/health || exit 1')}]\n"
+            "      interval: 15s\n"
+            "      timeout: 3s\n"
+            "      start_period: 300s\n"
+            "      retries: 5\n")
+    else:
+        command = '["serve", "--no-console"]'
+        healthcheck = ""
     # 本地共享（localshare.py）：同机同用户的容器智能体共用一个目录，容器里
     # 挂在 /data/share——与世界根并排、在它外面（内核工具对绝对路径无沙箱，
     # 零内核改动）。共享目录不在、或实例侧挂载点处已有实例自己的内容 →
@@ -235,14 +250,8 @@ services:
       HOME: "/data"
 {index_env}{stall_env}    restart: unless-stopped
     stop_grace_period: 30s
-    command: ["serve", "--host", {_yq(host)}, "--port", {_yq(str(port))}]
-    healthcheck:
-      test: ["CMD-SHELL", {_yq(health)}]
-      interval: 15s
-      timeout: 3s
-      start_period: 300s
-      retries: 5
-    logging:
+    command: {command}
+{healthcheck}    logging:
       driver: json-file
       options:
         max-size: "10m"
@@ -273,8 +282,11 @@ def _err_kind(e: Exception) -> str:
 
 
 def spawn_agent(unit: str, source_dir: str, home: str, host: str, port: int, *,
-                version: str = "") -> None:
+                version: str = "", console: bool = True) -> None:
     """渲染 compose → （镜像缺失才）构建 → 拉起容器（host 网络）。
+
+    console=False：内核守护不带观察台（serve --no-console，内核 ≥ v2.9.116）——
+    观察由管理面读 data/ 落盘文件承担；容器不绑任何端口。
 
     构建参数（PIP_INDEX/APT_MIRROR/XUSEEK_EXTRAS）直接渲染进 compose 文件，
     不走 CLI 传参——文件自足可审计。构建在 compose up 之前同步完成，不挤占
@@ -307,8 +319,8 @@ def spawn_agent(unit: str, source_dir: str, home: str, host: str, port: int, *,
     cf = compose_file_for(unit)
     cf.parent.mkdir(parents=True, exist_ok=True)
     tmp = cf.with_suffix(".yaml.tmp")
-    tmp.write_text(_render_compose(unit, src, Path(home), host, port, version),
-                   encoding="utf-8")
+    tmp.write_text(_render_compose(unit, src, Path(home), host, port, version,
+                                   console=console), encoding="utf-8")
     tmp.chmod(0o600)
     os.replace(tmp, cf)
 

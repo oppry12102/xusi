@@ -7,6 +7,10 @@
 
 ## 前置
 
+   新建另过创建地板 ≥ v2.9.116（出生供给经 config [provision] 物化 +
+   `serve --no-console`：新 agent 缺省不带内核观察台，容器不绑端口、不配
+   healthcheck——就绪由 xusi 读内核落盘事实判定，停滞由内核自带看门狗自裁 +
+   restart 策略兜底；要 HTTP 管理页在改参数里打开 `console`）。
 1. 内核版本：**xuseek-v2 ≥ v2.7.80**（管理面单一内核地板——facts.db 事实账
    时代，上游修复版；入口 shim `docker-entrypoint.sh` 优先跑实例目录自己的
    `xuseek.sh`，是现行 compose 模板的硬前提）。旧内核创建 agent 直接 400；

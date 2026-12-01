@@ -36,7 +36,7 @@ def _run(cmd: list[str], timeout: float = 30) -> str:
 
 
 def spawn_agent(unit: str, source_dir: str, home: str, host: str, port: int, *,
-                version: str = "") -> None:
+                version: str = "", console: bool = True) -> None:
     """以瞬态单元拉起一个 agent（Restart=always → 崩溃自动重启）。
 
     version：Runtime 协议对称占位（dockerctl 用它拼镜像 tag）——systemd 不用
@@ -59,8 +59,9 @@ def spawn_agent(unit: str, source_dir: str, home: str, host: str, port: int, *,
     ]
     if url:
         cmd += ["--setenv", f"UV_INDEX_URL={url}", "--setenv", f"PIP_INDEX_URL={url}"]
-    cmd += [f"{source_dir}/xuseek.sh", "--home", home,
-            "serve", "--host", host, "--port", str(port)]
+    cmd += [f"{source_dir}/xuseek.sh", "--home", home]
+    cmd += (["serve", "--no-console"] if not console     # 不带观察台（内核 ≥ v2.9.116）
+            else ["serve", "--host", host, "--port", str(port)])
     _run(cmd)
     ensure_stall_timer(unit, source_dir, home)
 

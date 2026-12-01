@@ -74,7 +74,7 @@ def _run(cmd: str, timeout: float = 30) -> str:
 
 
 def spawn_agent(unit: str, source_dir: str, home: str, host: str, port: int, *,
-                version: str = "") -> None:
+                version: str = "", console: bool = True) -> None:
     """setsid supervisor 循环拉起内核（version 与 systemdctl 同：协议占位，忽略）。
 
     环境注入 UV/PIP 镜像（与 systemdctl 同源），首启 venv 装包秒级。
@@ -84,12 +84,15 @@ def spawn_agent(unit: str, source_dir: str, home: str, host: str, port: int, *,
     pidf, runf, logf = _paths(unit)
     pidf.parent.mkdir(parents=True, exist_ok=True)
     runf.write_text(json.dumps({"source_dir": source_dir, "home": home,
-                                "host": host, "port": port}, ensure_ascii=False))
+                                "host": host, "port": port,
+                                "console": bool(console)}, ensure_ascii=False))
     url = os.environ.get("XUSI_UV_INDEX_URL", DEFAULT_UV_INDEX_URL)
+    serve = ("serve --no-console" if not console          # 不带观察台（内核 ≥ v2.9.116）
+             else f"serve --host {host} --port {port}")
     inner = (f"export UV_INDEX_URL={shlex.quote(url)} PIP_INDEX_URL={shlex.quote(url)}; "
              f"while true; do "
              f"{shlex.quote(str(Path(source_dir) / 'xuseek.sh'))} --home {shlex.quote(home)} "
-             f"serve --host {host} --port {port}; sleep {_RESTART_GAP_S}; done")
+             f"{serve}; sleep {_RESTART_GAP_S}; done")
     _run(f"setsid nohup sh -c {shlex.quote(inner)} >> {shlex.quote(str(logf))} 2>&1 & "
          f"echo $! > {shlex.quote(str(pidf))}")
 
@@ -160,8 +163,10 @@ def restart(unit: str) -> None:
         raise BareError("无 spawn 参数（agent.run.json 缺失）——请 stop 后手动 start")
     params = json.loads(runf.read_text())
     stop(unit)
+    # 观察台开关随 spawn 参数重放（老参数文件无此键 = 开，行为不变）
     spawn_agent(unit, params["source_dir"], params["home"],
-                params["host"], params["port"])
+                params["host"], params["port"],
+                console=bool(params.get("console", True)))
 
 
 def main_stopped(unit: str) -> bool:

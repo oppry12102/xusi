@@ -94,17 +94,21 @@ curl -X POST http://SERVER:8601/api/agents \
   必须都在密钥池且已配 key。池条目 = 模型名（厂商段 `models = [...]` 展开为
   每模型一个平级条目，如 deepseek-v4-pro / glm-5.3-flash；不分级）
 - `source_version`：缺省 = 仓库最新版（解压成实例私有副本）；versions/ 是源码唯一
-  事实源，仓库为空时创建报错。**内核地板**：任何版本都过单一闸门
-  ≥ 2.7.80（facts.db 事实账时代，上游修复版）——更低版本创建即 400（旧 jsonl
-  邮箱/会话索引通道已退役）
+  事实源，仓库为空时创建报错。**创建地板**：新建只认 ≥ 2.9.116（出生供给经
+  config `[provision]` 由内核物化 + `serve --no-console`）——更低版本创建即 400；
+  升级目标 / 备份恢复仍用 ≥ 2.7.80
+- `console`（可选，缺省 false）：起不起内核自带的观察台（HTTP 管理页）。缺省关：
+  守护不绑端口，事件流 / 守护状态 / 会话 / Boot / 邮箱由 xusi 读 agent 的落盘
+  文件呈现；开了才有 `/ui/` 与 `/v1/*`。端口照常预留（`port`），改参打开即用。
+  id 由 xusi 起（`agent-<4-hex>`），起号前查本机注册表 + 根目录在册号（根目录
+  问不到 → 400 拒建）
 - `budgets`：{max_rounds}——只认 `[limits] max_rounds`（max_seconds 已删除、
   max_context_tokens 由内核按大脑窗口自动派生）
-- `roots`（可选，≤8 条）：根智能体 `[{address, token}]`——渲染进出生 config 的
-  `[[roots]]` 段（每个条目一个数组表），内核首次启动一次性交割到
-  `workspace/playbook/根智能体.json`（此后死键）。address/token 须齐备；
-  token 可写 `env:变量名`。创建后接入走投信（见内核 docs/interconnect.md）。
-  WebUI 创建对话框默认预填 `etc/xusi.toml` 的 `[[default_roots]]`
-  （`GET /api/default-roots`，可删改）
+- `roots`（可选，≤8 条）：根目录凭据 `[{address, token, name?}]`——写进出生
+  config 的 `[provision.roots]`，内核首启物化进 agent 地址簿的 root 条目。
+  **不给（缺省）= `etc/xusi.toml` 的 `[[default_roots]]`（引路星）**；显式 `[]`
+  = 不接根。address/token 须齐备。xusi 不往 workspace/ 写文件——使命 / 身份号 /
+  根三样都走 `[provision]`，由内核物化
 - `extra_config`（可选，≤8000 字符）：管理员自由 TOML **原样追加**到出生 config
   末尾（`[amem]` 等内核可选段或未来新段）。落盘前整体 tomllib 校验，
   写坏直接拒绝创建（400）——xusi 不必追踪内核每个新配置段
@@ -189,7 +193,7 @@ curl 'http://SERVER:8601/api/agents/{id}/mailbox?box=outbox&limit=50' \
 | `GET /api/agents/{id}/sessions?limit=30` | admin | 会话索引：读事实账 `session_end` 行尾部（最新在前）：`{"id","sessions":[...]}`。limit 钳 1..200 |
 | `GET /api/agents/{id}/sessions/{session_id}` | admin | 单口呼吸完整总结：读存档 `data/sessions/<id>.json` 的 result 段（session_end 索引已瘦身——final_summary/tokens/成本/时长全归存档）：`{"id","session_id","result":{...}}`。磁盘事实，停机也能看；存档缺失 400 |
 | `GET /api/agents/{id}/boot` | admin | Boot 自述：读磁盘 `workspace/BOOT.md` 全文（超 64000 字符截断打 `truncated`；缺失 → `exists:false`）。agent 停机也能看 |
-| `GET /api/agents/{id}/ui-url` | admin | 观测台直连入口 `{port, token, expose, active}`——浏览器直连 agent 端口 `/ui/?token=`（不走管理面反代）；token 缺失自动签发进 `data/webui_tokens.json` |
+| `GET /api/agents/{id}/ui-url` | admin | 观测台直连入口 `{port, token, expose, active, enabled}`——浏览器直连 agent 端口 `/ui/?token=`（不走管理面反代）；观察台关着 → `enabled:false`、token 空；token 缺失自动签发进 `data/webui_tokens.json` |
 
 - 观察台 token：`data/webui_tokens.json` 缺失/为空时，xusi **自动签发一枚**写进
   该文件（`secrets.token_urlsafe(32)`、label=`xusi-observe`、merge 不覆盖）；

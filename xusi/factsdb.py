@@ -76,6 +76,20 @@ def append(home: Path, type: str, **fields) -> dict:
         conn.close()
 
 
+def count(home: Path, type: str) -> int:
+    """某类型事实行总数（SQL 层 COUNT，不解析 body）——观察面读「跑过几口」用。"""
+    try:
+        conn = _conn(home)
+        try:
+            row = conn.execute("SELECT COUNT(*) FROM facts WHERE type = ?",
+                               (type,)).fetchone()
+            return int(row[0]) if row else 0
+        finally:
+            conn.close()
+    except Exception:
+        return 0
+
+
 def tail(home: Path, type: str | None = None, limit: int | None = None) -> list[dict]:
     """指定类型（None = 全部）最近的 limit 条，按行号升序返回（时间序）。
 
