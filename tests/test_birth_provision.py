@@ -98,7 +98,7 @@ def test_xusi_never_writes_workspace(tmp_path, monkeypatch):
     home = _Cfg(tmp_path).instance_home("agent-ab12")
     rec = {"id": "agent-ab12", "mission": "测试使命", "brains": ["deepseek"],
            "budgets": {}, "timezone": ""}
-    agentops._init_workspace(rec, "v2.9.117", [ROOT], "")
+    agentops._init_workspace(rec, "v2.9.118", [ROOT], "")
     cfg = tomllib.loads((home / "config.toml").read_text(encoding="utf-8"))
     assert cfg["provision"]["id"] == "ab12" and cfg["provision"]["mission"] == "测试使命"
     assert not (home / "workspace").exists()
@@ -144,7 +144,7 @@ def _mock_create_env(monkeypatch, tmp_path, taken={"beef"}):
     store = {}
     calls = []
     monkeypatch.setattr(agentops, "get_config", lambda: _Cfg(tmp_path))
-    monkeypatch.setattr(agentops, "_resolve_source_choice", lambda v: "v2.9.117")
+    monkeypatch.setattr(agentops, "_resolve_source_choice", lambda v: "v2.9.118")
     monkeypatch.setattr(agentops.dockerctl, "docker_available", lambda: (True, ""))
     monkeypatch.setattr(agentops.registry, "file_lock", contextlib.nullcontext)
     monkeypatch.setattr(agentops.registry, "get_agent", lambda aid: store.get(aid))
@@ -208,9 +208,9 @@ def test_compose_render_console_on_off(tmp_path):
     src = tmp_path / "xuseek"
     src.mkdir()
     on = dockerctl._render_compose("u", src, tmp_path, "127.0.0.1", 8765,
-                                    "v2.9.117", console=True)
+                                    "v2.9.118", console=True)
     off = dockerctl._render_compose("u", src, tmp_path, "127.0.0.1", 8765,
-                                    "v2.9.117", console=False)
+                                    "v2.9.118", console=False)
     assert '["serve", "--host", "127.0.0.1", "--port", "8765"]' in on
     assert "/v1/health" in on and "healthcheck:" in on
     assert '["serve", "--no-console"]' in off
@@ -258,7 +258,7 @@ def test_wait_ready_without_console(tmp_path, monkeypatch):
 
 def test_patch_console(tmp_path, monkeypatch):
     store = {"agent-ab12": {"id": "agent-ab12", "name": "x", "mission": "m", "brains": [],
-                           "port": 1, "console": True, "source_version": "v2.9.117",
+                           "port": 1, "console": True, "source_version": "v2.9.118",
                            "expose": False}}
     monkeypatch.setattr(agentops, "get_agent_or_404", lambda aid: dict(store[aid]))
     monkeypatch.setattr(agentops.registry, "update_agent",
