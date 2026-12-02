@@ -1824,17 +1824,23 @@ async function sendMail(id) {
 }
 
 function mailChatHtml(o, m) {
-  /* 信箱 = 聊天对话：来信（大脑→管理员）与投信历史（管理员→大脑）按时间
-     合并成一条对话流——管理员靠右（强调色气泡），大脑靠左。 */
+  /* 信箱 = 聊天对话：大脑→管理员的信（外发）与全部来信（mail 行）按时间合并成
+     一条对话流——管理员自己的投信靠右（强调色气泡），其余靠左。
+     来信按真实发件人标注：v2.9.103 起同伴来信与管理员来信同为 mail 行，
+     不能再把全部来信当成「管理员」（否则同伴回信会被误标成管理员来信）。 */
   const rows = [
-    ...(o.messages || []).map(x => ({ ...x, who: "brain" })),
-    ...(m.messages || []).map(x => ({ ...x, who: "admin" })),
+    ...(o.messages || []).map(x => ({ ...x, who: "brain", label: x.sender || "brain" })),
+    ...(m.messages || []).map(x => ({
+      ...x,
+      who: (x.from || x.sender) === "admin" ? "admin" : "peer",
+      label: x.from || x.sender || "（未署发件人）",
+    })),
   ].sort((a, b) => String(a.at || "").localeCompare(String(b.at || "")));
   if (!rows.length) return "<p class='hint'>（还没有信件——在下方输入框投信，大脑有话想说时会出现在这里）</p>";
   return rows.map(x => {
     const me = x.who === "admin";
     return `<div class="chatrow${me ? " me" : ""}"><div class="bubble">` +
-      `<div class="t">${fmtT(x.at)} · ${esc(me ? "管理员" : (x.sender || "brain"))}</div>` +
+      `<div class="t">${fmtT(x.at)} · ${esc(me ? "管理员" : (x.label || "brain"))}</div>` +
       `${esc(x.text)}</div></div>`;
   }).join("");
 }
