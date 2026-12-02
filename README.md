@@ -146,7 +146,7 @@ xusi/
   **切换 = 停止 → 改参 → 启动**（状态全在实例目录——含 launcher/源码/`.venv`，
   只换进程载体）；容器镜像 fleet 共享（`xuseek:<version>`）且与实例内容解耦，
   升级内核不重建镜像。前置、目录布局与排障见 `docs/container-runtime.md`。
-- **创建地板**：新建只认 xuseek-v2 ≥ 2.9.127（出生供给经 config `[provision]`
+- **创建地板**：新建只认 xuseek-v2 ≥ 2.9.128（出生供给经 config `[provision]`
   由内核物化 + `serve --no-console` + 信/铃由内核送达）——更低版本一律拒绝；升级目标 / 备份恢复
   仍用旧地板 ≥ 2.7.80。
 - **起号查重**：id 由 xusi 起（`agent-<4-hex>`，即目录名 / 容器名），起号前先查
