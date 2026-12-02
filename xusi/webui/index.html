@@ -854,7 +854,11 @@ $("#sel-scope").addEventListener("change", e => {
   refresh();
 });
 
-const fmtT = s => s ? new Date(s.replace("Z", "") + "Z").toLocaleString("zh-CN", {hour12: false}) : "-";
+// 对外界面一律按系统时区（北京时间）显示：不随浏览器所在时区变。
+// 时间戳在接口里是 UTC（…Z）；这里显式指定 Asia/Shanghai 再格式化。
+const TZ = "Asia/Shanghai";
+const fmtT = s => s ? new Date(s.replace("Z", "") + "Z").toLocaleString(
+  "zh-CN", {hour12: false, timeZone: TZ}) : "-";
 const fmtDur = s => { if (!s) return "-"; const d = new Date(s); const ms = Date.now() - d.getTime();
   if (ms < 0 || isNaN(ms)) return "-"; const m = Math.floor(ms / 60000);
   return m < 60 ? m + " 分钟" : Math.floor(m / 60) + " 小时 " + (m % 60) + " 分"; };
@@ -2161,7 +2165,8 @@ const FS_MD_RE = /\.(md|markdown)$/i;
 const fmtBytes = n => n == null ? "-" :
   n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KB" :
   n < 1073741824 ? (n / 1048576).toFixed(1) + " MB" : (n / 1073741824).toFixed(2) + " GB";
-const fmtEpoch = t => t ? new Date(t * 1000).toLocaleString("zh-CN", {hour12: false}) : "-";
+const fmtEpoch = t => t ? new Date(t * 1000).toLocaleString(
+  "zh-CN", {hour12: false, timeZone: TZ}) : "-";
 
 function fsBreadcrumbHtml() {
   const crumbs = [`<button class="fs-crumb" data-fs-act="nav" data-path="">🏠 实例目录</button>`];
