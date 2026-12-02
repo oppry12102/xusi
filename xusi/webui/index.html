@@ -123,26 +123,6 @@
   #sel-scope{border:1px solid var(--line);border-radius:8px;padding:5px 8px;background:#fff;
     color:var(--ink);font-size:12.5px;max-width:190px}
   #pane{flex:1;overflow:auto;padding:14px 18px;font-size:13px}
-  /* ── 详情全功能模式（桌面）：事件流/会话/信箱/文件 四列常驻；
-     其他（状态/Boot/工具/日志四列）与详情（状态单列）点顶栏展开，再点收起 ── */
-  #drawer.fullmode{width:100vw;right:0;border-left:none;box-shadow:none}
-  #pane.gridmode{display:flex;flex-direction:column;gap:10px;padding:10px;overflow:hidden}
-  .dcols4{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.3fr) minmax(0,1.3fr) minmax(0,1fr);gap:10px}
-  #pane.gridmode .dpanel{display:flex;flex-direction:column;min-height:0;flex:1;
-                         border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#fff}
-  .dcols3{flex:1;min-height:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(0,1fr));gap:10px}
-  .dcols3.wboot{grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) minmax(0,1fr)}   /* 「其他」页三列：状态+工具叠一列 / Boot / 日志（仅本地四子页齐时挂；远端两列自动均分） */
-  #pane.gridmode .dcol{display:flex;flex-direction:column;gap:10px;min-width:0;min-height:0}   /* 叠放列：内含面板各占一半（.dpanel 的 flex:1 在此生效），各自内滚 */
-  .dph{padding:6px 12px;font-weight:600;font-size:12.5px;color:var(--sub);
-       border-bottom:1px solid var(--line);background:#fafbfd}
-  .dpb{flex:1;min-height:0;overflow:auto;padding:10px 12px}
-  /* 宽页多栏：子卡片正文统一 12px（此前 kv/信箱 13、事件/会话行 12.5、表格/pre 12 混杂）。
-     基准压到 12 + 显式字号逐个覆盖；时间戳/chips 的 11.5px 小字保持不动（全局一致的非正文层） */
-  #pane.gridmode .dpb{font-size:12px}
-  #pane.gridmode .kv,#pane.gridmode .mailrow,#pane.gridmode .ev,
-  #pane.gridmode .md,#pane.gridmode .md table,
-  #pane.gridmode details.sessrow summary{font-size:12px}
-  #pane.gridmode .sendbox{margin:10px -12px -12px}
   #pane pre{background:#f6f7fa;border-radius:8px;padding:10px;font-size:12px;overflow:auto;
             font-family:var(--mono);white-space:pre-wrap;word-break:break-all}
   .kv{display:grid;grid-template-columns:130px 1fr;gap:4px 10px;font-size:13px}
@@ -414,7 +394,6 @@
 <!-- 详情抽屉 -->
 <div id="drawer">
   <div class="dh"><span class="nm" id="d-nm"></span><span class="aid mono" id="d-id" style="color:var(--sub);font-size:12px"></span>
-    <button id="d-mode" onclick="toggleDetailMode()" title="切换详情布局：桌面全功能（多栏）/ 手机抽屉">🖥</button>
     <button id="d-refresh" onclick="loadDetail()" style="margin-left:auto" title="手动刷新">⟳</button>
     <button id="d-edit" onclick="openEdit(cur)" hidden>✎ 改参</button>
     <a id="d-ui" href="#" target="_blank" style="font-size:12.5px;text-decoration:none;color:var(--acc)">观测台 ↗</a>
@@ -1471,12 +1450,12 @@ $("#btn-restore-go").onclick = async () => {
 };
 
 /* ── 详情抽屉 ─────────────────────────────────────── */
-const TABS = ["状态", "事件", "会话", "信箱", "工具", "Boot", "文件", "日志"];
+const TABS = ["状态", "事件", "会话", "管理员", "同伴", "工具", "Boot", "文件", "日志"];
 // 远端详情：事件（ssh 观察通道一次性快照）、Boot（磁盘文件）与文件（ssh
 // 中转 upload/workspace）可看；工具统计/日志暂不提供——「观测台 ↗」直连看全貌
-const REMOTE_TABS = ["状态", "事件", "信箱", "会话", "Boot", "文件"];
+const REMOTE_TABS = ["状态", "事件", "管理员", "同伴", "会话", "Boot", "文件"];
 async function openDetail(id) {
-  cur = id; curTab = "状态"; fullTab = "详情";
+  cur = id; curTab = "状态";
   fsPath = ""; fsViewing = null; fsEditing = false;
   drawer.classList.add("open");
   const isR = scope !== "local";
@@ -1531,16 +1510,11 @@ async function openDetail(id) {
   loadDetail();
 }
 function closeDetail() {
-  cur = null; drawer.classList.remove("open", "fullmode");
+  cur = null; drawer.classList.remove("open");
   if (!pollTimer && tok) refresh(true);
 }
 function switchTab(t) {
-  if ($("#pane").classList.contains("gridmode")) {
-    fullTab = t;   // 全功能模式：顶栏仅「详情/其他」两标签，点谁显谁（无再点收起）
-    loadDetail();
-    return;
-  }
-  if (t === "信箱" && curTab !== "信箱") mailToBottom = true;
+  if ((t === "管理员" || t === "同伴") && curTab !== t) mailToBottom = true;
   curTab = t; loadDetail();
 }
 
@@ -1567,98 +1541,11 @@ function eventsHtml(evs) {
   }).join("") || "<p>（事件流为空：agent 刚启动，或进程重启过——事件仅存于内存）</p>";
 }
 
-/* 详情双模式：手机 = 原抽屉单栏（不变）；桌面 = 全功能——事件流/会话/信箱/文件
-   四列常驻，「其他」（状态/Boot/工具/日志四列）与「详情」（状态单列）点顶栏展开、
-   再点收起。宽屏自动进全功能，可手动切换并记住。 */
-let modeOverride = (() => { try { return localStorage.getItem("xusi-detail-mode") || ""; } catch { return ""; } })();
-const detailEff = () => modeOverride || (window.innerWidth >= 1200 ? "desktop" : "mobile");
-function toggleDetailMode() {
-  modeOverride = detailEff() === "desktop" ? "mobile" : "desktop";
-  try { localStorage.setItem("xusi-detail-mode", modeOverride); } catch {}
-  if (cur) loadDetail();
-}
-let fullTab = "详情";   // 全功能模式顶栏当前页：详情=主四列（事件/信箱/会话/文件），其他=子页四列（状态/Boot/工具/日志）
-let loadGen = 0, loadQ = Promise.resolve();   // 详情加载代际+串行队列：快速连点时旧执行过期即退出（否则 loadTabInto 的 setPane 拦截器交叉，旧执行迟归还原真 setPane，新执行的输出会裸写整个 pane）
-const FULL_FIXED = ["事件", "信箱", "会话", "文件"];
-const FULL_OTHERS = () => ["详情", "其他"];   // 顶栏仅此两标签
-const SUB_OTHERS = ["状态", "Boot", "工具", "日志"];   // 「其他」页内容：状态+工具叠第一列（状态在上），Boot/日志各一列，共三列
-async function loadDetailFull(id) {
-  const gen = ++loadGen;
-  const run = () => gen === loadGen ? loadDetailFullNow(id) : undefined;   // 过期执行：直接退出，不碰 DOM
-  await (loadQ = loadQ.then(run, run));
-}
-async function loadDetailFullNow(id) {
-  drawer.classList.add("fullmode");
-  const pane = $("#pane");
-  pane.classList.add("gridmode");
-  const tabs = scope !== "local" ? REMOTE_TABS : TABS;
-  const others = FULL_OTHERS();
-  const show = others.includes(fullTab) ? fullTab : "详情";   // 异常值兜底回详情
-  const subOthers = SUB_OTHERS.filter(t => tabs.includes(t));
-  // 顶栏仅两个标签：详情=主四列，其他=子页四列
-  $("#tabs").innerHTML = others.map(t =>
-    `<button data-t="${t}" class="${t === show ? "on" : ""}" onclick="switchTab('${t}')">${t}</button>`).join("");
-  // 滚动语义区别处理：事件/会话最新在顶（重载回顶部即可）；信箱最新在底——
-  // 粘底跟随（用户上翻读史则保留位置）；刚投信/点名看信则强制到底
-  const oldMail = pane.querySelector('.dpanel[data-t="信箱"] .dpb');
-  const mailNearBottom = !oldMail || oldMail.scrollHeight - oldMail.scrollTop - oldMail.clientHeight < 48;
-  const mailKeepTop = oldMail ? oldMail.scrollTop : 0;
-  const isSub = show === "其他";
-  // 「其他」页三列：第一列 状态（上）+ 工具（下）叠放，Boot、日志各占一列
-  const panel = t => `<div class="dpanel" data-t="${t}"><div class="dph">${t}</div><div class="dpb"></div></div>`;
-  const subMain = subOthers.filter(t => t === "状态" || t === "工具");
-  const subRest = subOthers.filter(t => t !== "状态" && t !== "工具");
-  pane.innerHTML = isSub
-    ? `<div class="dcols3${subOthers.length === 4 ? " wboot" : ""}">${subMain.length ? `<div class="dcol">${subMain.map(panel).join("")}</div>` : ""}${subRest.map(panel).join("")}</div>`
-    : `<div class="dcols4">${FULL_FIXED.filter(t => tabs.includes(t)).map(panel).join("")}</div>`;
-  const load = isSub ? subOthers : FULL_FIXED.filter(t => tabs.includes(t));
-  for (const t of load) await loadTabInto(id, t);   // 串行：并发会互踩全局 curTab（分支在 await 之后才读）
-  const mb = pane.querySelector('.dpanel[data-t="信箱"] .dpb');
-  if (mb) mb.scrollTop = (mailToBottom || mailNearBottom) ? mb.scrollHeight
-                                                          : Math.min(mailKeepTop, Math.max(0, mb.scrollHeight - mb.clientHeight));
-  mailToBottom = false;
-  // 草稿/焦点恢复（面板直填绕过了 setPane 的恢复段——此处补上，与 setPane 同源）
-  if (paneSnap) {
-    for (const [did, v] of Object.entries(paneSnap.drafts)) {
-      const el2 = document.getElementById(did);
-      if (el2 && !el2.value) el2.value = v;
-    }
-    if (paneSnap.focus) {
-      const el2 = document.getElementById(paneSnap.focus);
-      if (el2) { el2.focus(); try { el2.setSelectionRange(paneSnap.sel[0], paneSnap.sel[1]); } catch {} }
-    }
-  }
-  [...$("#tabs").children].forEach(b => b.classList.toggle("on", b.dataset.t === show));
-}
-// 单个 tab 渲染进面板：借道 setPane 捕获该 tab 的输出（手机路径零改动）
-async function loadTabInto(id, t) {
-  const el = document.querySelector(`#pane .dpanel[data-t="${t}"] .dpb`);
-  if (!el) return;
-  const real = setPane, saved = curTab;
-  let html = null;
-  setPane = h => { html = h; };
-  curTab = t;
-  try { await loadDetailSingle(t); }   // 显式传 tab：迟归的全局 curTab 不可信
-  finally { setPane = real; curTab = saved; }
-  if (html != null) el.innerHTML = html;
-}
 async function loadDetail() {
-  const eff = detailEff(), btn = $("#d-mode");
-  if (btn) {
-    btn.textContent = eff === "desktop" ? "🖥 多栏" : "📱 抽屉";
-    btn.title = `切换详情布局（当前：${eff === "desktop" ? "桌面全功能" : "手机抽屉"}；点击切换并记住）`;
-  }
   const id = cur;
   if (!id) return;
-  if (eff === "desktop") {
-    paneSnap = snapshotPane();
-    try { await loadDetailFull(id); }
-    catch (e) { if (String(e.message) !== "401") setPane(`<p class="err">${esc(e.message)}</p>`); }
-    return;
-  }
-  drawer.classList.remove("fullmode");
-  $("#pane").classList.remove("gridmode");
-  // 顶栏还原为全部 tab（全功能模式下它只放「其他」）
+  // 只保留手机抽屉布局：单栏 tab，不再有桌面多栏分支
+  paneSnap = snapshotPane();
   $("#tabs").innerHTML = (scope !== "local" ? REMOTE_TABS : TABS)
     .map(t => `<button data-t="${t}" onclick="switchTab('${t}')">${t}</button>`).join("");
   await loadDetailSingle();
@@ -1759,32 +1646,23 @@ async function loadDetailSingle(forceTab) {
       setPane(
         (running ? `<div class="mailrow" style="border-color:var(--acc)"><b>呼吸进行中</b> <span class="t">${esc(curId || "")}</span>——本口呼吸结束后出现在下方列表</div>` : "") +
         ss.map(s => sessRowHtml(s)).join("") || (!running ? "<p>（还没有完成的呼吸）</p>" : ""));
-    } else if (tab ==="信箱") {
-      if (scope !== "local") {
-        const [o, m] = await Promise.all([
-          api(`/api/remote/agents/${id}/mailbox?box=outbox&limit=50&host=${encodeURIComponent(scope)}`),
-          api(`/api/remote/agents/${id}/mailbox?box=inbox&limit=50&host=${encodeURIComponent(scope)}`)]);
+    } else if (tab === "管理员" || tab === "同伴") {
+      const mb = b => scope !== "local"
+        ? api(`/api/remote/agents/${id}/mailbox?box=${b}&limit=50&host=${encodeURIComponent(scope)}`)
+        : api(`/api/agents/${id}/mailbox?box=${b}&limit=50`);
+      if (tab === "同伴") {
+        const m = await mb("inbox");
+        if (id !== cur) return;
+        setPane(peerMailHtml(m));
+      } else {
+        const [o, m] = await Promise.all([mb("outbox"), mb("inbox")]);
         if (id !== cur) return;
         setPane(
-`
-        ${mailChatHtml(o, m)}
+`${adminMailHtml(o, m)}
         <div class="sendbox"><textarea id="m-txt" placeholder="给大脑写信…（改 mission / 换大脑 / 调预算都在这里）"></textarea>
-          <button class="pri" onclick="sendMail('${id}')">投递</button></div>`
-      );
-        if (mailToBottom && !$("#pane").classList.contains("gridmode")) { $("#pane").scrollTop = $("#pane").scrollHeight; mailToBottom = false; }
-        return;
+          <button class="pri" onclick="sendMail('${id}')">投递</button></div>`);
       }
-      const [o, m] = await Promise.all([
-        api(`/api/agents/${id}/mailbox?box=outbox&limit=50`),
-        api(`/api/agents/${id}/mailbox?box=inbox&limit=50`)]);
-      if (id !== cur) return;
-      setPane(
-`
-        ${mailChatHtml(o, m)}
-        <div class="sendbox"><textarea id="m-txt" placeholder="给大脑写信…（改 mission / 换大脑 / 调预算都在这里）"></textarea>
-          <button class="pri" onclick="sendMail('${id}')">投递</button></div>`
-      );
-        if (mailToBottom && !$("#pane").classList.contains("gridmode")) { $("#pane").scrollTop = $("#pane").scrollHeight; mailToBottom = false; }
+      if (mailToBottom) { $("#pane").scrollTop = $("#pane").scrollHeight; mailToBottom = false; }
     } else if (tab ==="工具") {
       await renderToolsTab(id);
     } else if (tab ==="Boot") {
@@ -1827,38 +1705,32 @@ async function sendMail(id) {
     $("#m-txt").value = ""; mailToBottom = true; loadDetail(); } catch (e) { alert(e.message); }
 }
 
-function mailChatHtml(o, m) {
-  /* 信箱 = 管理员通信 + 同伴来信两段。
-     管理员通信 = 大脑→管理员（outbox）+ 管理员来信（mail from=admin），按时间
-     合并成一条对话流；同伴来信默认收起。原因：三者混排时，大脑回完管理员后
-     继续和同伴通信，同伴信会把管理员回信顶出视野（f001/f002/f004 实测被误判
-     「没回管理员信」）。同伴来信仍保留，点开即可。 */
-  const adminRows = [
-    ...(o.messages || []).map(x => ({ ...x, who: "brain", label: "大脑 → 管理员" })),
-    ...(m.messages || []).filter(x => (x.from || x.sender) === "admin")
-      .map(x => ({ ...x, who: "admin", label: "管理员" })),
-  ].sort((a, b) => String(a.at || "").localeCompare(String(b.at || "")));
-  const peerRows = (m.messages || [])
-    .filter(x => (x.from || x.sender) !== "admin")
-    .map(x => ({ ...x, who: "peer", label: x.from || x.sender || "（未署发件人）" }))
-    .sort((a, b) => String(a.at || "").localeCompare(String(b.at || "")));
-  const renderRows = rows => rows.map(x => {
+function chatRowsHtml(rows) {
+  return rows.map(x => {
     const me = x.who === "admin";
     return `<div class="chatrow${me ? " me" : ""}"><div class="bubble">` +
       `<div class="t">${fmtT(x.at)} · ${esc(me ? "管理员" : (x.label || "brain"))}</div>` +
       `${esc(x.text)}</div></div>`;
   }).join("");
-  if (!adminRows.length && !peerRows.length) {
-    return "<p class='hint'>（还没有信件——在下方输入框投信，大脑有话想说时会出现在这里）</p>";
-  }
-  const adminHtml = adminRows.length ? renderRows(adminRows)
-    : "<p class='hint'>（还没有管理员通信）</p>";
-  const peerHtml = peerRows.length
-    ? `<details class="peerbox" style="margin-top:10px"><summary style="cursor:pointer;color:var(--sub)">` +
-      `同伴来信（${peerRows.length}）——默认收起，避免淹没管理员通信</summary>` +
-      `<div style="margin-top:6px">${renderRows(peerRows)}</div></details>`
-    : "";
-  return adminHtml + peerHtml;
+}
+
+function adminMailHtml(o, m) {
+  const rows = [
+    ...(o.messages || []).map(x => ({ ...x, who: "brain", label: "大脑 → 管理员" })),
+    ...(m.messages || []).filter(x => (x.from || x.sender) === "admin")
+      .map(x => ({ ...x, who: "admin", label: "管理员" })),
+  ].sort((a, b) => String(a.at || "").localeCompare(String(b.at || "")));
+  return rows.length ? chatRowsHtml(rows)
+    : "<p class='hint'>（还没有管理员通信——在下方输入框投信，大脑有话想说时会出现在这里）</p>";
+}
+
+function peerMailHtml(m) {
+  const rows = (m.messages || [])
+    .filter(x => (x.from || x.sender) !== "admin")
+    .map(x => ({ ...x, who: "peer", label: x.from || x.sender || "（未署发件人）" }))
+    .sort((a, b) => String(a.at || "").localeCompare(String(b.at || "")));
+  return rows.length ? chatRowsHtml(rows)
+    : "<p class='hint'>（还没有同伴来信）</p>";
 }
 
 /* ── 呼吸总结（会话列表）与工具统计 ─────────────────── */
@@ -2302,7 +2174,7 @@ async function fsRenderView(id) {
 $("#pane").addEventListener("click", e => {
   const el = e.target.closest("[data-fs-act]");
   if (!el || !cur) return;
-  if (!$("#pane").classList.contains("gridmode") && curTab !== "文件") return;
+  if (curTab !== "文件") return;
   const act = el.dataset.fsAct, path = el.dataset.path || "", id = cur;
   if (act === "nav") { fsPath = path; fsViewing = null; fsEditing = false; renderFsTab(id); }
   else if (act === "up") {
@@ -2430,24 +2302,9 @@ function fsBindDrop(id) {
    轮询；无 token 时 refresh 走 setLogin 显示认证提示 ── */
 refresh(true);
 
-/* ── 工具/文件 tab 的网格路由包装：全功能模式下 setPane 输出进对应面板，
-   抽屉模式原样直通（原实现改名 _raw，此声明靠后覆盖同名的全部调用点）── */
-async function renderToolsTab(id) {
-  if (!$("#pane").classList.contains("gridmode")) return _renderToolsTabRaw(id);
-  const real = setPane; let html = null;
-  setPane = h => { html = h; };
-  try { await _renderToolsTabRaw(id); } finally { setPane = real; }
-  const el = document.querySelector('#pane .dpanel[data-t="工具"] .dpb');
-  if (html != null && el) el.innerHTML = html;
-}
-async function renderFsTab(id) {
-  if (!$("#pane").classList.contains("gridmode")) return _renderFsTabRaw(id);
-  const real = setPane; let html = null;
-  setPane = h => { html = h; };
-  try { await _renderFsTabRaw(id); } finally { setPane = real; }
-  const el = document.querySelector('#pane .dpanel[data-t="文件"] .dpb');
-  if (html != null && el) el.innerHTML = html;
-}
+/* ── 工具/文件 tab：单栏抽屉直通渲染（原多栏网格包装随桌面详情布局退役）── */
+async function renderToolsTab(id) { return _renderToolsTabRaw(id); }
+async function renderFsTab(id) { return _renderFsTabRaw(id); }
 </script>
 </body>
 </html>

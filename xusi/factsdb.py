@@ -6,7 +6,7 @@ mailbox.jsonl / outbox.jsonl / sessions.jsonl 全部退役。管理面只做两�
 
 - 投信：append 一条 mail 事实（与内核 `xuseek mail` / 观测台投信表单同语义，
   sender=admin；daemon 休眠中轮询位点，数秒内被唤醒）；
-- 只读查询：outbox / mail / session_end 的尾部 N 行（详情页信箱与呼吸列表用）。
+- 只读查询：outbox / mail / session_end 的尾部 N 行（详情页管理员/同伴信箱与呼吸列表用）。
 
 与内核同纪律：
 - WAL + busy_timeout：多进程并发写安全（管理面投信与内核收信/外发互不阻塞）；
