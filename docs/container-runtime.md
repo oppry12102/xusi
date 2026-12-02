@@ -7,7 +7,7 @@
 
 ## 前置
 
-   新建另过创建地板 ≥ v2.9.123（出生供给经 config [provision] 物化 +
+   新建另过创建地板 ≥ v2.9.124（出生供给经 config [provision] 物化 +
    `serve --no-console`：新 agent 缺省不带内核观察台，容器不绑端口、不配
    healthcheck——就绪由 xusi 读内核落盘事实判定，停滞由内核自带看门狗自裁 +
    restart 策略兜底；要 HTTP 管理页在改参数里打开 `console`）。
