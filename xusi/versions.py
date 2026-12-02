@@ -41,11 +41,11 @@ KERNEL_FLOOR = "2.7.80"
 # 出生供给（使命 / 身份号 / 根凭据）写进 config [provision]，由内核首启物化成
 # 世界里的文件；管理面不再往 workspace/ 直写任何东西（v2.9.104 起物化齐备）。
 # 且新 agent 缺省不带内核观察台（serve --no-console，v2.9.116 起）——观察由
-# 管理面读 data/ 落盘文件承担。钉 2.9.119：唤醒 = 送达（位置记到模型回过话的那
-# 一轮、游标不猜重发、发信不写地址簿、收信口拒冒名 admin、出生只做一次）；2.9.118
-# 的送达有积压推不动的缺陷。与 KERNEL_FLOOR 分开：升级目标/备份恢复仍用旧地板
-# （备份包自带 workspace，不需要物化）。
-CREATE_FLOOR = "2.9.119"
+# 管理面读 data/ 落盘文件承担。钉 2.9.120：在 2.9.119 的送达/游标/发信/出生
+# 修正之上，跟正典 letter/1 号判界（首 token + 最大 munch）、技能注册签名闸、
+# 事件账单面。与 KERNEL_FLOOR 分开：升级目标/备份恢复仍用旧地板（备份包自带
+# workspace，不需要物化）。
+CREATE_FLOOR = "2.9.120"
 
 _ZIP_RE = re.compile(r"^(?:xuseek|xuseek2|xuseek-v2)-(?P<v>[A-Za-z0-9][A-Za-z0-9._-]*)\.zip$")
 _VER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")

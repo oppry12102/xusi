@@ -146,7 +146,7 @@ xusi/
   **切换 = 停止 → 改参 → 启动**（状态全在实例目录——含 launcher/源码/`.venv`，
   只换进程载体）；容器镜像 fleet 共享（`xuseek:<version>`）且与实例内容解耦，
   升级内核不重建镜像。前置、目录布局与排障见 `docs/container-runtime.md`。
-- **创建地板**：新建只认 xuseek-v2 ≥ 2.9.119（出生供给经 config `[provision]`
+- **创建地板**：新建只认 xuseek-v2 ≥ 2.9.120（出生供给经 config `[provision]`
   由内核物化 + `serve --no-console` + 信/铃由内核送达）——更低版本一律拒绝；升级目标 / 备份恢复
   仍用旧地板 ≥ 2.7.80。
 - **起号查重**：id 由 xusi 起（`agent-<4-hex>`，即目录名 / 容器名），起号前先查
@@ -171,8 +171,9 @@ xusi/
   （打包方法见 `docs/versions.md`；**整个 versions/ 目录不入 git**——zip 含私有源码）。
   versions/ 是源码**唯一事实源**：新建 agent **一律**从版本仓库解压成实例私有副本
   （`instances/<id>/xuseek-v2/`，各自构建 .venv，实例间互不影响，实例目录自洽**可单独
-  迁移**，删除时随 home 进 .trash），实际版本记入注册表、创建后不可改。仓库为空时
-  无法创建 agent（doctor 会 FAIL 提醒投放）。
+  迁移**，删除时随 home 进 .trash），实际版本记入注册表、创建后不可改。创建时给副本
+  留一次 **git 基线提交**（改坏可 `git diff` / `git checkout` 回滚；之后历史归 agent）。
+  仓库为空时无法创建 agent（doctor 会 FAIL 提醒投放）。
 - **删除**：必须先显式停止（运行/暂停态拒绝删除，防误删）→ 注册表除名 →
   目录移入 `instances/.trash/`（遗留数据由管理员自行 rm）。
 - **暴露面**：`expose=true` 让 agent 直接监听 `0.0.0.0:<port>`——对外的访问凭证

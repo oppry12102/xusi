@@ -8,6 +8,7 @@
 import contextlib
 import json
 import os
+import subprocess
 import time
 import tomllib
 from pathlib import Path
@@ -98,12 +99,36 @@ def test_xusi_never_writes_workspace(tmp_path, monkeypatch):
     home = _Cfg(tmp_path).instance_home("agent-ab12")
     rec = {"id": "agent-ab12", "mission": "测试使命", "brains": ["deepseek"],
            "budgets": {}, "timezone": ""}
-    agentops._init_workspace(rec, "v2.9.119", [ROOT], "")
+    agentops._init_workspace(rec, "v2.9.120", [ROOT], "")
     cfg = tomllib.loads((home / "config.toml").read_text(encoding="utf-8"))
     assert cfg["provision"]["id"] == "ab12" and cfg["provision"]["mission"] == "测试使命"
     assert not (home / "workspace").exists()
     assert not hasattr(brains, "write_birth_three")          # 直写出生件已退役
     assert not hasattr(agentops, "repair_birth")
+
+
+def test_instance_kernel_git_baseline(tmp_path, monkeypatch):
+    """创建时给实例内核副本留一次基线提交（五员实测风险：/data/xuseek 无 git，
+    改坏无法回滚）。机器只留锚、不代管之后的改动。"""
+    def _extract(ver, d):
+        Path(d).mkdir(parents=True, exist_ok=True)
+        (Path(d) / "xuseek.sh").write_text("#!/bin/sh\n")
+        (Path(d) / "xuseek").mkdir()
+        (Path(d) / "xuseek" / "cli.py").write_text("# kernel\n")
+
+    monkeypatch.setattr(versions, "extract", _extract)
+    monkeypatch.setattr(brains, "_load_pool", lambda: POOL)
+    monkeypatch.setattr(brains, "get_config", lambda: _Cfg(tmp_path))
+    monkeypatch.setattr(agentops, "get_config", lambda: _Cfg(tmp_path))
+    home = _Cfg(tmp_path).instance_home("agent-ab12")
+    rec = {"id": "agent-ab12", "mission": "测试使命", "brains": ["deepseek"],
+           "budgets": {}, "timezone": ""}
+    agentops._init_workspace(rec, "v2.9.120", [ROOT], "")
+    src = home / "xuseek"
+    assert (src / ".git").is_dir()
+    out = subprocess.run(["git", "-C", str(src), "log", "--oneline"],
+                         capture_output=True, text=True, timeout=30)
+    assert "baseline v2.9.120" in out.stdout
 
 
 # ── 起号：注册表 + 根目录两处查重 ────────────────────────────────────────
@@ -144,7 +169,7 @@ def _mock_create_env(monkeypatch, tmp_path, taken={"beef"}):
     store = {}
     calls = []
     monkeypatch.setattr(agentops, "get_config", lambda: _Cfg(tmp_path))
-    monkeypatch.setattr(agentops, "_resolve_source_choice", lambda v: "v2.9.119")
+    monkeypatch.setattr(agentops, "_resolve_source_choice", lambda v: "v2.9.120")
     monkeypatch.setattr(agentops.dockerctl, "docker_available", lambda: (True, ""))
     monkeypatch.setattr(agentops.registry, "file_lock", contextlib.nullcontext)
     monkeypatch.setattr(agentops.registry, "get_agent", lambda aid: store.get(aid))
@@ -208,9 +233,9 @@ def test_compose_render_console_on_off(tmp_path):
     src = tmp_path / "xuseek"
     src.mkdir()
     on = dockerctl._render_compose("u", src, tmp_path, "127.0.0.1", 8765,
-                                    "v2.9.119", console=True)
+                                    "v2.9.120", console=True)
     off = dockerctl._render_compose("u", src, tmp_path, "127.0.0.1", 8765,
-                                    "v2.9.119", console=False)
+                                    "v2.9.120", console=False)
     assert '["serve", "--host", "127.0.0.1", "--port", "8765"]' in on
     assert "/v1/health" in on and "healthcheck:" in on
     assert '["serve", "--no-console"]' in off
@@ -258,7 +283,7 @@ def test_wait_ready_without_console(tmp_path, monkeypatch):
 
 def test_patch_console(tmp_path, monkeypatch):
     store = {"agent-ab12": {"id": "agent-ab12", "name": "x", "mission": "m", "brains": [],
-                           "port": 1, "console": True, "source_version": "v2.9.119",
+                           "port": 1, "console": True, "source_version": "v2.9.120",
                            "expose": False}}
     monkeypatch.setattr(agentops, "get_agent_or_404", lambda aid: dict(store[aid]))
     monkeypatch.setattr(agentops.registry, "update_agent",

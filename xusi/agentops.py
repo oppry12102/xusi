@@ -38,6 +38,7 @@ import os
 import re
 import secrets
 import shutil
+import subprocess
 import socket
 import threading
 import time
@@ -602,13 +603,34 @@ def _init_workspace(rec: dict, src_ver: str, roots: list | None = None,
     rollback 把它挪进 .trash）。"""
     home = _home(rec)
     home.mkdir(parents=True, exist_ok=True)
-    versions.extract(src_ver, home / versions.SRC_DIR_NAME)
+    src = home / versions.SRC_DIR_NAME
+    versions.extract(src_ver, src)
+    _git_baseline(src, src_ver)
     brains.write_agent_config(home, rec["mission"], rec["brains"], rec["budgets"],
                               instance_id=rec["id"].removeprefix("agent-"),  # 短形 4-hex
                               #（id 本体；agent- 前缀是本机簿记/目录名，不进身份——见
                               #  xuseek2 docs/proposal-id-as-identity.md）
                               roots=roots, extra_config=extra_config,
                               display_timezone=rec.get("timezone") or None)
+
+
+def _git_baseline(src: Path, ver: str) -> None:
+    """给实例内核副本留一次基线提交：大脑改坏可 `git diff` / `git checkout` 回滚
+    （五员实测的共同风险点：/data/xuseek 没有 git，改坏无法回滚）。机器不代管
+    版本历史、不碰之后的改动；失败不阻塞创建（只是少一份回滚锚）。"""
+    try:
+        env = {**os.environ, "GIT_AUTHOR_NAME": "xusi", "GIT_AUTHOR_EMAIL": "xusi@local",
+               "GIT_COMMITTER_NAME": "xusi", "GIT_COMMITTER_EMAIL": "xusi@local"}
+        subprocess.run(["git", "-C", str(src), "init", "-q"], check=True,
+                       timeout=30, env=env)
+        subprocess.run(["git", "-C", str(src), "add", "-A"], check=True,
+                       timeout=180, env=env)
+        subprocess.run(["git", "-C", str(src), "commit", "-q", "-m",
+                        f"baseline {ver}（xusi 创建时的内核副本）"],
+                       check=True, timeout=180, env=env)
+    except Exception as e:
+        print(f"[xusi] 实例内核 git 基线失败（不阻塞创建）：{type(e).__name__}: {e}",
+              file=sys.stderr)
 
 
 def spawn_and_verify(rec: dict) -> None:
