@@ -41,6 +41,25 @@ def test_mail_three_landings(fake_agent):
     assert body["text"] == "测试信正文"
 
 
+def test_mail_new_kernel_only_audit(fake_agent, monkeypatch):
+    """≥2.9.119：内核自己把 mail 行送进对话——只落审计行，不再写 inbox.jsonl
+    （再写一行会让内核游标再落一行，同一封信在对话里出现两次）。"""
+    monkeypatch.setattr(agentops, "_kernel_version", lambda h: (2, 9, 119))
+    r = agentops.mail("agent-test", "新内核信")
+    assert r["posted"] is True
+    assert not (fake_agent / "workspace" / "inbox.jsonl").exists()
+    db = sqlite3.connect(fake_agent / "data" / "facts.db")
+    types = [r[0] for r in db.execute("SELECT type FROM facts ORDER BY n")]
+    assert types.count("mail") == 1 and types.count("bell") == 0
+
+
+def test_mail_118_still_writes_inbox(fake_agent, monkeypatch):
+    """2.9.118：内核的 inbox 游标还带认领去重——仍写 inbox 行（认领后不重复）。"""
+    monkeypatch.setattr(agentops, "_kernel_version", lambda h: (2, 9, 118))
+    agentops.mail("agent-test", "过渡内核信")
+    assert (fake_agent / "workspace" / "inbox.jsonl").is_file()
+
+
 def test_mail_empty_rejected(fake_agent):
     with pytest.raises(agentops.AgentError):
         agentops.mail("agent-test", "   ")

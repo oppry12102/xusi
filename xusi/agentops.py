@@ -1617,18 +1617,18 @@ def mail(agent_id: str, text: str) -> dict:
     """给大脑投信（2026-11-25 统一收信面案，见 docs/proposal-admin-mail-unified-inbox.md；
     2026-12-01 v2.9.103 统一模型：inbound 信只有 mail 一种行，铃回归事件专属）。
 
-    两行落点，各司其职：
-    一、信本体 = workspace/inbox.jsonl 一行 {"at","from":"admin","text"}——
-        与同伴信同文件同专属游标，绝不被流水游标越过（旧路径直写 facts
-        mail 行，会话中落账会被游标静默越过=永久丢失，5290 案实证）；
-    内核 ≥ v2.9.118：这封信由内核原样送进大脑的对话（睡着：叫醒后开场白给；
-    开着会话：下一轮工具结果后给，每封只给一次）——「已投递」在此之前只等于
-    落账 + 叫醒，不等于读到。
-    二、facts 归档一行 mail（from="admin"——唤醒谓词认它；驻留只穿
-        from=admin 的；审计镜像+管理邮箱展示源；旧内核 <2.9.32 的
-        上下文馈送也靠它）。
-    内核 <2.9.32 再加写 data/mail.txt 信号闩（旧格式兼容）；版本读不到
-    （None）按旧内核保守处理。闩写失败不阻塞。"""
+    投递面按内核版本分流（v2.9.119 起内核自己把 mail 行送进对话）：
+    - 内核 ≥ v2.9.119：只落 facts 一行 mail（from="admin"）。这是审计镜像，
+      也是投递本体——内核的送达把还没送到过的 mail 行原样送进对话（睡着：
+      叫醒后开场白给；开着会话：下一轮工具结果后给，每封只给一次）。不再写
+      workspace/inbox.jsonl：那会让内核游标再落一行，同一封信在对话里出现两次。
+    - 旧内核：facts 归档一行 mail + 信本体写 workspace/inbox.jsonl 一行
+      （旧路径只写 mail 行，会话中落账会被流水游标静默越过=永久丢失，5290 案
+      实证；统一收信面用 inbox.jsonl 的专属游标兜住）。内核 <2.9.32 再加写
+      data/mail.txt 信号闩。版本读不到（None）按旧内核保守处理。
+    v2.9.118：内核已能把 mail 行送进对话，但它的 inbox 游标还带着「认领已有
+    账行」的去重——所以 2.9.118 仍写 inbox 行（认领后不重复）；2.9.119 的游标
+    不再认领，因此只写账本行。"""
     import json as _json
     import datetime as _dt
     agent = get_agent_or_404(agent_id)
@@ -1639,18 +1639,20 @@ def mail(agent_id: str, text: str) -> dict:
     if not home.exists():
         raise AgentError("实例目录不存在")
     fact = factsdb.append(home, "mail", **{"from": "admin", "text": text})
-    # ① 投递：信本体进收信面（inbox.jsonl，行格式与 seed 收信服务一致）
-    inbox = home / "workspace" / "inbox.jsonl"
-    inbox.parent.mkdir(parents=True, exist_ok=True)
-    line = _json.dumps({"at": _dt.datetime.now(_dt.timezone.utc)
-                        .strftime("%Y-%m-%dT%H:%M:%SZ"),
-                        "from": "admin", "text": text}, ensure_ascii=False)
-    with open(inbox, "a", encoding="utf-8") as f:
-        f.write(line + "\n")
-    # ② 唤醒：v2.9.103 起信不再按铃——mail 行自己唤醒（daemon 唤醒谓词认 mail 行，
-    #    驻留只穿 from=admin）；铃回归事件专属（工人完工/锁死等）
-    audit("agent.mail", agent=agent_id, chars=len(text))
     ver = _kernel_version(home)
+    if not (ver is not None and ver >= (2, 9, 119)):
+        # 旧内核：信本体还要进投递面（inbox.jsonl，行格式与 seed 收信服务一致）。
+        # ≥2.9.119 不写：内核直接把 mail 行送进对话，再写一行会让同一封信出现两次。
+        inbox = home / "workspace" / "inbox.jsonl"
+        inbox.parent.mkdir(parents=True, exist_ok=True)
+        line = _json.dumps({"at": _dt.datetime.now(_dt.timezone.utc)
+                            .strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            "from": "admin", "text": text}, ensure_ascii=False)
+        with open(inbox, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    # 唤醒：v2.9.103 起信不再按铃——mail 行自己唤醒（daemon 唤醒谓词认 mail 行，
+    # 驻留只穿 from=admin）；铃回归事件专属（工人完工/锁死等）
+    audit("agent.mail", agent=agent_id, chars=len(text))
     if ver is not None and ver >= (2, 9, 32):
         return {"posted": True, "id": fact["n"], "at": fact["at"]}
     try:
