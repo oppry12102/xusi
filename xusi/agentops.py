@@ -1136,12 +1136,15 @@ def patch_agent(agent_id: str, changes: dict, *, apply_restart: bool = False) ->
                 ok, hint = dockerctl.docker_available()
                 if not ok:
                     raise AgentError(f"docker 不可用：{hint}")
-                # 入口 shim 是内核地板（≥ KERNEL_FLOOR）的必有件——文件缺失
-                # 只可能是实例目录被改动，仍做防御性检查（消息不再谈版本）
-                if not (versions.kernel_dir(Path(_home(agent)))
-                        / "docker-entrypoint.sh").is_file():
+                # 入口件随内核版本：<2.10.1 用镜像根 shim，≥2.10.1 用实例
+                # xuseek.sh（compose 由管理面渲染 entrypoint）。文件缺失只可能
+                # 是实例目录被改动，仍做防御性检查。
+                _src = versions.kernel_dir(Path(_home(agent)))
+                _new = versions.at_least(str(agent.get("source_version") or ""), "2.10.1")
+                _need = "xuseek.sh" if _new else "docker-entrypoint.sh"
+                if not (_src / _need).is_file():
                     raise AgentError(
-                        "实例内核副本不含入口 shim docker-entrypoint.sh（实例目录被改动？）"
+                        f"实例内核副本不含入口件 {_need}（实例目录被改动？）"
                         "——请从版本仓库重新解压或重建实例")
             runtime_new = rt_new
 

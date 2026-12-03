@@ -7,12 +7,12 @@ main_stopped / kill_signal / reset_failed / journal_tail。
 容器名 = systemd 单元名（xusi-a-<id>，复用 cfg.unit_name）；compose.yaml 由
 管理面渲染在 instances/.compose/<unit>/compose.yaml —— 实例根（/data 挂载）
 之外的兄弟目录，容器内大脑看不到也改不到；spawn 每次重渲染，路径/端口/
-镜像 tag 恒与注册表一致。镜像与实例内容解耦（内核入口 shim：跑的是实例
-目录自己的 xuseek.sh，launcher/源码/.venv 全随实例目录）：fleet 同版本
-共享一个 tag（xuseek:<version>），同版本第二个实例起免构建；升级内核不
-重建镜像，「忘重建镜像」这一整类事故从结构上消失（重建只在换基础镜像/
-系统依赖时）。容器是可弃的一次性运行时，实例状态全在 bind mount（见内核
-DOCKER.md 与 docs/agent-lifecycle.md）。
+镜像 tag 恒与注册表一致。镜像与实例内容解耦（跑的是实例目录自己的
+xuseek.sh，launcher/源码全随实例目录）；≥2.10.1 的内核镜像带部署垫片
+（deploy/container/entrypoint.sh，首启备可写 venv 后 exec 实例 launcher），
+更老的内核镜像沿用自带入口。fleet 同版本共享一个 tag（xuseek:<version>），
+同版本第二个实例起免构建。容器是可弃的一次性运行时，实例状态全在
+bind mount（见内核 DOCKER.md 与 docs/agent-lifecycle.md）。
 
 信号路径（main_stopped/kill_signal）走 docker exec 在容器内完成——管理面是
 普通用户（systemd --user），对宿主 root 的容器进程发不了信号；docker exec
@@ -166,11 +166,12 @@ def _render_compose(unit: str, source_dir: Path, home: Path, host: str,
     bounding set，非 root 进程 CapEff 仍为 0（实测无效，已回退）。特权
     端口在宿主侧直接取消：sysctl ip_unprivileged_port_start=0（install
     ⑤ 缺省铺好 + sysctl.d 持久化，host 网络下全队生效）。
-    **HOME=/data**（内核 v2.7.38 入口 shim，docs/agent-lifecycle.md）：
-    HOME 钉 /data 让大脑工具的缓存落 bind mount（/data/.cache），裸 user 起
-    容器时镜像 /etc/passwd 无此 uid → Docker 落 HOME=/ 的坑不再回来。运行时
-    由镜像提供（内核 launcher 不建 venv、不装包）。healthcheck start_period
-    300s 给镜像/首次启动留余量（wait_health 的 docker 档 360s 同口径）。"""
+    **HOME=/data**：HOME 钉 /data 让大脑工具的缓存落 bind mount（/data/.cache），
+    裸 user 起容器时镜像 /etc/passwd 无此 uid → Docker 落 HOME=/ 的坑不再回来。
+    运行时由镜像提供（内核 launcher 不建 venv、不装包）。容器入口由本函数
+    按实例源码路径显式渲染（entrypoint = tini + <home>/<src>/xuseek.sh），
+    内核不做布局嗅探。healthcheck start_period 300s 给镜像/首次启动留余量
+    （wait_health 的 docker 档 360s 同口径）。"""
     from .config import get_config
     cfg = get_config()
     pip_index = cfg.docker_pip_index
@@ -204,6 +205,23 @@ def _render_compose(unit: str, source_dir: Path, home: Path, host: str,
     else:
         command = '["serve", "--no-console"]'
         healthcheck = ""
+    # 容器入口 = 实例自己的 launcher（内核不做布局嗅探；legacy xuseek-v2 同式）。
+    # 部署垫片（备 --system-site-packages venv）只在 ≥2.10.1 镜像里有；
+    # 旧镜像沿用镜像自带入口（旧根 shim / 固定 launcher），故按版本渲染。
+    try:
+        _rel = Path(source_dir).resolve().relative_to(Path(home).resolve()).as_posix()
+    except ValueError:
+        _rel = "xuseek"
+    launcher = f"/data/{_rel}/xuseek.sh"
+    entry_line = ""
+    try:
+        from . import versions as _ver
+        if _ver.at_least(version or "", "2.10.1"):
+            entry_line = ('    entrypoint: ["tini", "--", '
+                          '"/app/deploy/container/entrypoint.sh", '
+                          + _yq(launcher) + "]\n")
+    except Exception:
+        pass
     # 本地共享（localshare.py）：同机同用户的容器智能体共用一个目录，容器里
     # 挂在 /data/share——与世界根并排、在它外面（内核工具对绝对路径无沙箱，
     # 零内核改动）。共享目录不在、或实例侧挂载点处已有实例自己的内容 →
@@ -244,7 +262,7 @@ services:
       HOME: "/data"
 {index_env}    restart: unless-stopped
     stop_grace_period: 30s
-    command: {command}
+{entry_line}    command: {command}
 {healthcheck}    logging:
       driver: json-file
       options:
@@ -290,11 +308,10 @@ def spawn_agent(unit: str, source_dir: str, home: str, host: str, port: int, *,
     if not ok:
         raise DockerError(f"docker 不可用：{hint}")
     src = Path(source_dir)
-    if not (src / "docker-entrypoint.sh").is_file():
+    if not (src / "xuseek.sh").is_file():
         raise DockerError(
-            f"实例内核副本不含入口 shim docker-entrypoint.sh（{src}——实例目录"
-            f"被改动？）：容器运行时要求内核 ≥ v2.7.80，请从版本仓库重新解压"
-            f"或重建实例")
+            f"实例内核副本不含 xuseek.sh（{src}——实例目录被改动？）："
+            f"请从版本仓库重新解压或重建实例")
     state = unit_state(unit)
     if state in ("active", "activating"):
         raise DockerError(f"容器 {unit} 已在运行（{state}）")
