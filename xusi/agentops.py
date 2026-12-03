@@ -736,11 +736,13 @@ def _wait_ready(agent: dict, timeout: float | None = None, *, rt=None) -> None:
     """启动验收（按观察台开关分派）。开着 → wait_health（载体 active 且端口进入
     监听）；关着 → 载体 active 且内核守护已在本载体里启动过。
 
-    关着时的就绪证据取内核自己的落盘事实：data/serve_ready.json——守护大循环
-    每轮顶部重写的就绪标记。预检没过（config 坏 / 无可用大脑）就进不了大循环，
-    它不会更新——与「端口进入监听 = 预检已通过」同构，且不依赖 HTTP。
-    mtime 须晚于本次拉起时刻（上一世留下的存量文件不算数）。失败抛 AgentError
-    （附日志尾部）。"""
+    关着时的就绪证据取内核自己的账本事实（v2.10.9）：`serve_ready` 行——守护
+    大循环已进过一轮 = 预检已过；预检没过（config 坏 / 无可用大脑）就进不了
+    大循环，不会落这行——与「端口进入监听 = 预检已通过」同构，且不依赖 HTTP。
+    行的 at 须晚于本次拉起时刻（上一世留下的存量行不算数）。
+    兼容：2.10.0–2.10.8 内核仍写 data/serve_ready.json，更老的写 stall_floor.json
+    ——两条文件兜底保留，全舰升级到 ≥2.10.9 后删。
+    失败抛 AgentError（附日志尾部）。"""
     if _console(agent):
         return wait_health(agent["port"], agent["id"], timeout, rt=rt)
     if rt is None:
@@ -749,13 +751,21 @@ def _wait_ready(agent: dict, timeout: float | None = None, *, rt=None) -> None:
         timeout = _WAIT_DOCKER if rt is dockerctl else _WAIT_SYSTEMD
     unit = get_config().unit_name(agent["id"])
     marker = _home(agent) / "data" / "serve_ready.json"
-    # 存量兼容（过渡）：< 2.10.0 的内核写的是 stall_floor.json。舰队全升到
-    # 2.10.0 后删掉这一行——同一事实不留两份。
+    # 存量兼容（过渡）：2.10.0–2.10.8 写 serve_ready.json，<2.10.0 写 stall_floor.json。
+    # 全舰升到 ≥2.10.9 后删后两条——同一事实不留两份。
     legacy = _home(agent) / "data" / "stall_floor.json"
     started = time.time() - 2            # 容 2 秒：拉起返回到走到这里的窗口
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if rt.unit_state(unit) == "active":
+            row = (factsdb.tail(_home(agent), "serve_ready", 1) or [{}])[-1]
+            try:
+                at = datetime.strptime(str(row.get("at")), "%Y-%m-%dT%H:%M:%SZ").replace(
+                    tzinfo=timezone.utc).timestamp()
+            except (TypeError, ValueError):
+                at = 0.0
+            if at >= started:
+                return
             for _m in (marker, legacy):
                 try:
                     if _m.stat().st_mtime >= started:
