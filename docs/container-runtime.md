@@ -7,7 +7,7 @@
 
 ## 前置
 
-   新建另过创建地板 ≥ v2.9.130（出生供给经 config [provision] 物化 +
+   新建另过创建地板 ≥ v2.9.131（出生供给经 config [provision] 物化 +
    `serve --no-console`：新 agent 缺省不带内核观察台，容器不绑端口、不配
    healthcheck——就绪由 xusi 读内核落盘事实判定，停滞由内核自带的 stall_eye
    自裁 + restart 策略兜底（**best-effort**：进程被 C 扩展/死锁完全钉住时线程

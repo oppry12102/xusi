@@ -41,12 +41,13 @@ KERNEL_FLOOR = "2.7.80"
 # 出生供给（使命 / 身份号 / 根凭据）写进 config [provision]，由内核首启物化成
 # 世界里的文件；管理面不再往 workspace/ 直写任何东西（v2.9.104 起物化齐备）。
 # 且新 agent 缺省不带内核观察台（serve --no-console，v2.9.116 起）——观察由
-# 管理面读 data/ 落盘文件承担。钉 2.9.130：在 2.9.129 的常驻服务 pidfile 扫描
-# 之上，统一服务信号 svc_down(reason=dead|stuck)/svc_up、补 svc_no_probe 提示、
-# 明确 stall_eye best-effort 边界（外部 stall_watch 已退役，完全挂死是已知边界）。
+# 管理面读 data/ 落盘文件承担。钉 2.9.131：在 2.9.130 的服务信号归一
+# （svc_down(reason=dead|stuck)/svc_up）之上，把 serve 的 pidfile 扫描改为周期
+# （60s，XUSEEK_SVC_SCAN_S 可调）：serve 活着、服务后死也能报 svc_down(dead)，
+# pid 回来补 svc_up，计划内摘 pidfile 静默——补上「一次性扫描只看启动」的口子。
 # 与 KERNEL_FLOOR 分开：升级目标/备份恢复仍用旧地板（备份包自带 workspace，
 # 不需要物化）。
-CREATE_FLOOR = "2.9.130"
+CREATE_FLOOR = "2.9.131"
 
 _ZIP_RE = re.compile(r"^(?:xuseek|xuseek2|xuseek-v2)-(?P<v>[A-Za-z0-9][A-Za-z0-9._-]*)\.zip$")
 _VER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
