@@ -1541,7 +1541,8 @@ def _wake_at(row: dict) -> str | None:
 
 def _daemon_block(home: Path) -> dict:
     """守护状态——与内核 api._derived_status 同一规则，从 data/ 落盘文件推导：
-    breath.json 在 = 呼吸中（session_id 即当前会话）；末条 session_end 的
+    呼吸中 = 末条 session_start 晚于 max(末条 session_end, 末条 session_crash)
+    （v2.10.10+ 账本推导；旧内核看 breath.json 存在）；末条 session_end 的
     stop_requested = 停机驻留；末条 daemon_error 晚于末条 session_end = error；
     其余 = 休眠，唤醒点见 _wake_at。"""
     out: dict[str, Any] = {"state": "init",
@@ -1555,6 +1556,16 @@ def _daemon_block(home: Path) -> dict:
         out["state"] = "running_session"
         out["current_session"] = b.get("session_id")
         return out
+    # 新内核（v2.10.10+）：会话标记入账本，无 breath.json
+    start = (factsdb.tail(home, "session_start", 1) or [{}])[-1]
+    if start:
+        _end0 = (factsdb.tail(home, "session_end", 1) or [{}])[-1]
+        _crash = (factsdb.tail(home, "session_crash", 1) or [{}])[-1]
+        if int(start.get("n") or 0) > max(int(_end0.get("n") or 0),
+                                          int(_crash.get("n") or 0)):
+            out["state"] = "running_session"
+            out["current_session"] = start.get("session_id")
+            return out
     last = (factsdb.tail(home, "session_end", 1) or [{}])[-1]
     if last.get("stop_requested"):
         out["state"] = "parked"
