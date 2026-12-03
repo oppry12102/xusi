@@ -188,20 +188,20 @@ def _render_compose(unit: str, source_dir: Path, home: Path, host: str,
             "      UV_DEFAULT_INDEX: {j}\n"
         ).format(j=_yq(pip_index))
         pip_arg = f"        PIP_INDEX: {_yq(pip_index)}\n"
-    # 呼吸面看门狗（v2.9.92 起）：daemon 体内一线程（stall_eye）——stat
-    # data/breath.json mtime 超阈→进程自裁，借 restart 重启。**best-effort**：
-    # 进程被 C 扩展/死锁完全钉住时线程可能不跑；外部 stall_watch 已退役，
-    # 容器 restart 只在进程退出时动作——完全挂死是已知边界（承认，不宣称兜底）。
-    # stall_s = 0 时不设（眼睛不上岗）。
+    # 呼吸面看门狗：xuseek.sh 在 serve 前起外部 stall_watch（进程外，读
+    # breath/floor，超阈杀 serve 借 restart）；launcher 设 XUSEEK_STALL_EXTERNAL=1，
+    # 体内 stall_eye 只写诊断。直接 python -m xuseek serve（无 launcher）保留体内
+    # 自裁兜底。完全挂死（C 扩展/死锁）由外部 watcher 覆盖；stall_s=0 不上岗。
+    # 收信口由 serve 进程内起（读 peers.json 自条目 address），不再在 autostart。
     stall_env = ""
     if cfg.stall_s > 0:
         stall_env = f"      XUSEEK_STALL_S: {_yq(str(cfg.stall_s))}\n"
     # 观察台开关（2026-12-02）：开 = serve --host/--port + HTTP 探活（端口进入
     # 监听 = 预检已通过）；关（新 agent 缺省）= serve --no-console，不绑任何口——
     # 就绪由 agentops._wait_ready 读内核落盘事实（data/stall_floor.json 更新）判定，
-    # 停滞由内核自带的 stall_eye 自裁 + restart 策略兜底（best-effort 边界见上），
+    # 停滞由外部 stall_watch + restart 策略兜底（无 launcher 时体内 stall_eye 自裁），
     # 故不配 healthcheck。healthcheck 本身只是诊断：Docker 不因 unhealthy 自动
-    # 重启（除非另有 autoheal）；执行器是 stall_eye 自裁 + restart。
+    # 重启（除非另有 autoheal）；执行器是外部 watcher + restart。
     if console:
         command = f'["serve", "--host", {_yq(host)}, "--port", {_yq(str(port))}]'
         healthcheck = (

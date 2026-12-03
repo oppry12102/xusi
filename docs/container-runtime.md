@@ -7,12 +7,12 @@
 
 ## 前置
 
-   新建另过创建地板 ≥ v2.9.131（出生供给经 config [provision] 物化 +
+   新建另过创建地板 ≥ v2.9.132（出生供给经 config [provision] 物化 +
    `serve --no-console`：新 agent 缺省不带内核观察台，容器不绑端口、不配
-   healthcheck——就绪由 xusi 读内核落盘事实判定，停滞由内核自带的 stall_eye
-   自裁 + restart 策略兜底（**best-effort**：进程被 C 扩展/死锁完全钉住时线程
-   可能不跑；外部 stall_watch 已退役——完全挂死是已知边界，不宣称外部兜底）；
-   要 HTTP 管理页在改参数里打开 `console`）。
+   healthcheck——就绪由 xusi 读内核落盘事实判定；停滞由 xuseek.sh 在 serve 前
+   起的外部 stall_watch 读 breath/floor 超阈杀 serve、借容器 restart 拉起（体内
+   stall_eye 只写诊断）；收信口由 serve 进程内起（读 peers.json 自条目地址），
+   不再在 autostart 起 inbox；要 HTTP 管理页在改参数里打开 `console`）。
    内存帽用容器 cgroup（OOM 是内核信号，容器 restart 是执行器）；不要用宿主
    侧 heuristic 杀进程（memwatch）——越层且无信号。
 1. 内核版本：**xuseek-v2 ≥ v2.7.80**（管理面单一内核地板——facts.db 事实账
