@@ -166,14 +166,11 @@ def _render_compose(unit: str, source_dir: Path, home: Path, host: str,
     bounding set，非 root 进程 CapEff 仍为 0（实测无效，已回退）。特权
     端口在宿主侧直接取消：sysctl ip_unprivileged_port_start=0（install
     ⑤ 缺省铺好 + sysctl.d 持久化，host 网络下全队生效）。
-    **HOME=/data 与 venv 即世界**（内核 v2.7.38 入口 shim，docs/
-    agent-lifecycle.md）：首启自建的 .venv 落实例目录（bind mount 持久），
-    pip 回到完全缺省语义（装进 venv，list/uninstall 正常）——PIP_TARGET/
-    PYTHONPATH 与 /app/xuseek 活挂载均已退役。HOME 仍钉 /data：uv/pip
-    缓存落 bind mount（/data/.cache/uv），裸 user 起容器时镜像 /etc/passwd
-    无此 uid → Docker 落 HOME=/ 的坑不再回来。healthcheck start_period
-    300s：首启自建 venv 现装依赖（实测 6~51s，冷缓存/弱网更久），窗口
-    给足（wait_health 的 docker 档 360s 同口径）。"""
+    **HOME=/data**（内核 v2.7.38 入口 shim，docs/agent-lifecycle.md）：
+    HOME 钉 /data 让大脑工具的缓存落 bind mount（/data/.cache），裸 user 起
+    容器时镜像 /etc/passwd 无此 uid → Docker 落 HOME=/ 的坑不再回来。运行时
+    由镜像提供（内核 launcher 不建 venv、不装包）。healthcheck start_period
+    300s 给镜像/首次启动留余量（wait_health 的 docker 档 360s 同口径）。"""
     from .config import get_config
     cfg = get_config()
     pip_index = cfg.docker_pip_index
@@ -188,20 +185,13 @@ def _render_compose(unit: str, source_dir: Path, home: Path, host: str,
             "      UV_DEFAULT_INDEX: {j}\n"
         ).format(j=_yq(pip_index))
         pip_arg = f"        PIP_INDEX: {_yq(pip_index)}\n"
-    # 呼吸面看门狗：xuseek.sh 在 serve 前起外部 stall_watch（进程外，读
-    # breath/floor，超阈杀 serve 借 restart）；launcher 设 XUSEEK_STALL_EXTERNAL=1，
-    # 体内 stall_eye 只写诊断。直接 python -m xuseek serve（无 launcher）保留体内
-    # 自裁兜底。完全挂死（C 扩展/死锁）由外部 watcher 覆盖；stall_s=0 不上岗。
-    # 收信口由 serve 进程内起（读 peers.json 自条目 address），不再在 autostart。
-    stall_env = ""
-    if cfg.stall_s > 0:
-        stall_env = f"      XUSEEK_STALL_S: {_yq(str(cfg.stall_s))}\n"
+    # 进程死由 compose restart 拉起；容器内没有 sd_notify 消费者，内核不再
+    # 自建停滞看门狗。收信口由 serve 进程内起（读 peers.json 自条目 address）。
     # 观察台开关（2026-12-02）：开 = serve --host/--port + HTTP 探活（端口进入
     # 监听 = 预检已通过）；关（新 agent 缺省）= serve --no-console，不绑任何口——
-    # 就绪由 agentops._wait_ready 读内核落盘事实（data/stall_floor.json 更新）判定，
-    # 停滞由外部 stall_watch + restart 策略兜底（无 launcher 时体内 stall_eye 自裁），
+    # 就绪由 agentops._wait_ready 读内核落盘事实（data/serve_ready.json 更新）判定，
     # 故不配 healthcheck。healthcheck 本身只是诊断：Docker 不因 unhealthy 自动
-    # 重启（除非另有 autoheal）；执行器是外部 watcher + restart。
+    # 重启（除非另有 autoheal）；进程死由 restart 策略拉起。
     if console:
         command = f'["serve", "--host", {_yq(host)}, "--port", {_yq(str(port))}]'
         healthcheck = (
@@ -252,7 +242,7 @@ services:
 {share_vol}    environment:
       TZ: {_yq(tz)}
       HOME: "/data"
-{index_env}{stall_env}    restart: unless-stopped
+{index_env}    restart: unless-stopped
     stop_grace_period: 30s
     command: {command}
 {healthcheck}    logging:

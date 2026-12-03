@@ -612,6 +612,40 @@ def _init_workspace(rec: dict, src_ver: str, roots: list | None = None,
                               #  xuseek2 docs/proposal-id-as-identity.md）
                               roots=roots, extra_config=extra_config,
                               display_timezone=rec.get("timezone") or None)
+    # 运行时归 OS/镜像：systemd/bare 由平台在实例私有目录备一份 venv（内核
+    # launcher 只选解释器，不建环境、不装包）；docker 由镜像提供主依赖，跳过。
+    _ensure_runtime_venv(src, rec.get("runtime") or "systemd")
+
+
+def _ensure_runtime_venv(src: Path, runtime: str) -> None:
+    """systemd/bare 实例的 python 运行时（平台供给，非内核职责）。
+
+    已有可用 `.venv` 直接复用（存量实例/升级不动它）；没有则建 venv 并
+    `pip install <src>`（装主依赖）。docker 运行时跳过——镜像里有环境。
+    失败大声抛 AgentError（创建回滚），不把缺依赖的实例留在注册表。"""
+    if runtime not in ("systemd", "bare"):
+        return
+    py = src / ".venv" / "bin" / "python"
+    if py.exists():
+        return
+    import venv as _venv
+    try:
+        _venv.EnvBuilder(with_pip=True).create(src / ".venv")
+    except Exception as e:
+        raise AgentError(f"实例运行时环境创建失败（{src}/.venv）：{e}") from e
+    pip = src / ".venv" / "bin" / "pip"
+    env = dict(os.environ)
+    try:
+        from . import systemdctl as _sctl
+        env.setdefault("PIP_INDEX_URL", get_config().docker_pip_index
+                       or _sctl.DEFAULT_UV_INDEX_URL)
+    except Exception:
+        pass
+    r = subprocess.run([str(pip), "install", "--quiet", "--disable-pip-version-check", str(src)],
+                       capture_output=True, text=True, timeout=900, env=env)
+    if r.returncode != 0:
+        tail = (r.stderr or r.stdout or "").strip().splitlines()[-5:]
+        raise AgentError(f"实例主依赖安装失败（{src}/.venv）：{' / '.join(tail)}")
 
 
 def _git_baseline(src: Path, ver: str) -> None:
@@ -643,8 +677,7 @@ def spawn_and_verify(rec: dict) -> None:
 
 
 # wait_health 缺省验收窗（rt 感知，显式传值优先——reconcile 用 60s 短窗）：
-_WAIT_SYSTEMD = 90.0     # systemd 拉起即进程在，preflight 前最多装一轮依赖
-                         # （实测 ≤30s），90s 足够区分「慢」与「起不来」
+_WAIT_SYSTEMD = 90.0     # systemd 拉起即进程在：90s 足够区分「慢」与「起不来」
 _WAIT_DOCKER = 360.0     # docker 首启自建 venv 现装依赖（实测 6~51s，冷缓存/
                          # 弱网更久），与 compose healthcheck start_period 300s
                          # 同口径再留一分钟余量
@@ -663,8 +696,8 @@ def wait_health(port: int, agent_id: str, timeout: float | None = None, *, rt=No
     主机缺 ss 时降级为 loopback connect 试探——ss 缺失会让
     _kernel_listening_ports 恒空集，健康 agent 也会验收超时（被误销毁）。
 
-    timeout：None（缺省）= 按 rt 取档——docker 360s（首启自建 venv 分钟级，
-    docs/agent-lifecycle.md §1）/ systemd 90s；显式传值优先。
+    timeout：None（缺省）= 按 rt 取档——docker 360s（容器首次拉起/镜像就绪）/ 
+    systemd 90s；显式传值优先。
 
     rt：Runtime 模块；调用方几乎都已有 agent dict（_rt(agent) 即得），传入
     免多读一次注册表。None 时回退注册表查询（兼容旧调用）。"""
@@ -703,9 +736,9 @@ def _wait_ready(agent: dict, timeout: float | None = None, *, rt=None) -> None:
     """启动验收（按观察台开关分派）。开着 → wait_health（载体 active 且端口进入
     监听）；关着 → 载体 active 且内核守护已在本载体里启动过。
 
-    关着时的就绪证据取内核自己的落盘事实：data/stall_floor.json——守护大循环
-    每轮顶部重写的「停滞下限承诺」文件。预检没过（config 坏 / 无可用大脑）就进
-    不了大循环，它不会更新——与「端口进入监听 = 预检已通过」同构，且不依赖 HTTP。
+    关着时的就绪证据取内核自己的落盘事实：data/serve_ready.json——守护大循环
+    每轮顶部重写的就绪标记。预检没过（config 坏 / 无可用大脑）就进不了大循环，
+    它不会更新——与「端口进入监听 = 预检已通过」同构，且不依赖 HTTP。
     mtime 须晚于本次拉起时刻（上一世留下的存量文件不算数）。失败抛 AgentError
     （附日志尾部）。"""
     if _console(agent):
@@ -715,16 +748,20 @@ def _wait_ready(agent: dict, timeout: float | None = None, *, rt=None) -> None:
     if timeout is None:
         timeout = _WAIT_DOCKER if rt is dockerctl else _WAIT_SYSTEMD
     unit = get_config().unit_name(agent["id"])
-    marker = _home(agent) / "data" / "stall_floor.json"
+    marker = _home(agent) / "data" / "serve_ready.json"
+    # 存量兼容（过渡）：< 2.9.133 的内核写的是 stall_floor.json。舰队全升到
+    # 2.9.133 后删掉这一行——同一事实不留两份。
+    legacy = _home(agent) / "data" / "stall_floor.json"
     started = time.time() - 2            # 容 2 秒：拉起返回到走到这里的窗口
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if rt.unit_state(unit) == "active":
-            try:
-                if marker.stat().st_mtime >= started:
-                    return
-            except OSError:
-                pass                 # 文件还没出生 / 读不了：下一轮再看
+            for _m in (marker, legacy):
+                try:
+                    if _m.stat().st_mtime >= started:
+                        return
+                except OSError:
+                    pass             # 文件还没出生 / 读不了：下一轮再看
         time.sleep(0.6)
     log = rt.journal_tail(unit, 20)
     raise AgentError(f"agent 启动后 {timeout:.0f}s 未通过验收"
@@ -738,7 +775,7 @@ def _rollback_create(agent: dict) -> None:
     reconcile 反复拉起一个起不来的载体）；挪 home 是尽力而为，挪不动就
     原地留着（注销之后 reconcile 看不见它，孤儿目录交管理员清）。
     docker 载体追加清理 compose 渲染目录（镜像保留，prune 交管理员）；
-    systemd 载体追加清理呼吸看门狗 timer。"""
+    systemd 载体追加清理历史残留（旧版呼吸看门狗 timer）。"""
     unit = _unit(agent)
     rt = _rt(agent)
     for fn in (rt.stop, rt.reset_failed):

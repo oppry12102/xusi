@@ -74,19 +74,14 @@ class XusiConfig:
                                  # 不影响镜像可移植）。三态：键缺失 = 国内腾讯默认
                                  # （大陆机器开箱即用）；"" = 显式关闭走
                                  # deb.debian.org（海外机器）；非空 = 指定镜像主机。
-    docker_extras: str = ""        # 可选：非空 = 构建期把 amem 重依赖烘培进镜像兜底 venv
+    docker_extras: str = ""        # 可选：非空 = 构建期把额外重依赖烘培进镜像
                                  # （内核 v2.7.79 起 XUSEEK_EXTRAS 语义：正常路径仍由
-                                 # 大脑/管理员按 playbook/依赖安装.md 自装进实例 .venv）。
+                                 # 大脑/管理员按 playbook/依赖安装.md 自装）。
     docker_user: str = ""          # 容器运行用户 "<uid>:<gid>"。缺省 = 管理面进程的
                                  # uid:gid（容器内大脑与管理面同用户，能力与 systemd
                                  # 模式对齐，/data 落盘属主一致）。显式设 "0:0" =
                                  # 容器内 root（大脑近似宿主 root——对应隔离讨论的
                                  # root 档，谨慎使用）。
-    stall_s: int = 1800            # 呼吸面看门狗阈值（秒；0 = 关）：docker = 入口 shim
-                                 # 起 stall_watch 常驻眼睛（XUSEEK_STALL_S env）；
-                                 # systemd = 每 5 分钟瞬态 timer 跑内核 stall_check.py，
-                                 # 停滞即重启单元（借 Restart=always 起死回生）。
-                                 # 阈值须 ≥ 最慢脑 read 上限 + 600（内核口径，默认 1800）。
 
     # —— 派生路径 ——
     @property
@@ -170,13 +165,8 @@ def load_config() -> XusiConfig:
     if "docker_user" in mgr:
         cfg.docker_user = str(mgr["docker_user"]).strip()
     if "stall_s" in mgr:
-        try:
-            v = int(mgr["stall_s"])
-            cfg.stall_s = v if v >= 0 else cfg.stall_s
-            if v < 0:
-                print(f"警告：stall_s 非法值 {mgr['stall_s']!r}（应为 ≥0 的秒数，0=关），回退 {cfg.stall_s}")
-        except (TypeError, ValueError):
-            print(f"警告：stall_s 非法值 {mgr['stall_s']!r}（应为 ≥0 的秒数，0=关），回退 {cfg.stall_s}")
+        print("警告：[manager] stall_s 已退役（v2.9.133）——看门狗归 OS "
+              "（systemd WatchdogSec / compose restart），此项已忽略")
     if not cfg.docker_user:
         # 缺省 = 管理面用户的 uid + 主组 gid（容器内大脑与管理面同用户——
         # /data 落盘属主一致，投信/观察台 token 签发等管理面写入不受 root

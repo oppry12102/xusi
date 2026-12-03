@@ -41,14 +41,13 @@ KERNEL_FLOOR = "2.7.80"
 # 出生供给（使命 / 身份号 / 根凭据）写进 config [provision]，由内核首启物化成
 # 世界里的文件；管理面不再往 workspace/ 直写任何东西（v2.9.104 起物化齐备）。
 # 且新 agent 缺省不带内核观察台（serve --no-console，v2.9.116 起）——观察由
-# 管理面读 data/ 落盘文件承担。钉 2.9.132：收信口进 serve 进程内（读 peers.json
-# 自条目 address 的端口；身体重启把耳一起带回；线程崩 = 进程退出借外层 restart）；
-# xuseek.sh 在 serve 前起外部 stall_watch（读 breath/floor，超阈杀 serve 借
-# systemd/docker restart），体内 stall_eye 在 XUSEEK_STALL_EXTERNAL=1 时只写诊断；
-# 服务信号仍 svc_down(reason=dead|stuck)/svc_up（2.9.131 周期 pidfile 扫描）。
+# 管理面读 data/ 落盘文件承担。钉 2.9.133：收信口进 serve 进程内（2.9.132）；
+# 进程生命/挂死判定归 OS——worker_ctl 服务模式/pidfile/probe/stall 看门狗/
+# venv 自愈全部退役，systemd 用 WatchdogSec + sd_notify，容器用 restart；
+# 启动验收标记 = data/serve_ready.json（大循环进入即写）。
 # 与 KERNEL_FLOOR 分开：升级目标/备份恢复仍用旧地板（备份包自带 workspace，
 # 不需要物化）。
-CREATE_FLOOR = "2.9.132"
+CREATE_FLOOR = "2.9.133"
 
 _ZIP_RE = re.compile(r"^(?:xuseek|xuseek2|xuseek-v2)-(?P<v>[A-Za-z0-9][A-Za-z0-9._-]*)\.zip$")
 _VER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
