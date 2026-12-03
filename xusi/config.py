@@ -165,7 +165,7 @@ def load_config() -> XusiConfig:
     if "docker_user" in mgr:
         cfg.docker_user = str(mgr["docker_user"]).strip()
     if "stall_s" in mgr:
-        print("警告：[manager] stall_s 已退役（v2.9.133）——看门狗归 OS "
+        print("警告：[manager] stall_s 已退役（v2.10.0）——看门狗归 OS "
               "（systemd WatchdogSec / compose restart），此项已忽略")
     if not cfg.docker_user:
         # 缺省 = 管理面用户的 uid + 主组 gid（容器内大脑与管理面同用户——

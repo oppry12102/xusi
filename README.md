@@ -137,7 +137,7 @@ xusi/
 
 - **掉线保护**：① 进程载体 `Restart=always` / 容器 `unless-stopped`——崩溃/
   误杀自动拉起；② 管理面启动时 reconcile——机器重启后按注册表期望态
-  （running/stopped/paused）拉齐；③ **挂死判定归 OS**（内核 ≥ 2.9.133）——
+  （running/stopped/paused）拉齐；③ **挂死判定归 OS**（内核 ≥ 2.10.0）——
   systemd 单元带 `WatchdogSec` + daemon `sd_notify` 心跳（线程级挂死会重启）；
   docker 载体只保进程死重启（容器内无 sd_notify 消费者）。旧内核没有这层。
 - **双运行时**：每个 agent 可跑 systemd 直跑（默认）或 docker 容器（host 网络，
@@ -145,7 +145,7 @@ xusi/
   **切换 = 停止 → 改参 → 启动**（状态全在实例目录——含 launcher/源码，
   只换进程载体）；容器镜像 fleet 共享（`xuseek:<version>`）且与实例内容解耦，
   升级内核不重建镜像。前置、目录布局与排障见 `docs/container-runtime.md`。
-- **创建地板**：新建只认 xuseek-v2 ≥ 2.9.133（出生供给经 config `[provision]`
+- **创建地板**：新建只认 xuseek-v2 ≥ 2.10.0（出生供给经 config `[provision]`
   由内核物化 + `serve --no-console` + 信/铃由内核送达）——更低版本一律拒绝；升级目标 / 备份恢复
   仍用旧地板 ≥ 2.7.80。
 - **起号查重**：id 由 xusi 起（`agent-<4-hex>`，即目录名 / 容器名），起号前先查

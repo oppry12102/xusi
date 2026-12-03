@@ -40,7 +40,7 @@ def spawn_agent(unit: str, source_dir: str, home: str, host: str, port: int, *,
     """以瞬态单元拉起一个 agent（Restart=always → 崩溃自动重启）。
 
     version：Runtime 协议对齐项（dockerctl 用它拼镜像 tag）；systemd 用来判
-    内核是否带 sd_notify（≥ 2.9.133 才启用 WatchdogSec）。
+    内核是否带 sd_notify（≥ 2.10.0 才启用 WatchdogSec）。
     TimeoutStopSec=20 > xuseek daemon 的 10s 优雅停窗，保证轮边界落盘后再退。
     PyPI 镜像经 --setenv 注入（大脑自装依赖用，见 DEFAULT_UV_INDEX_URL）。
     看门狗 = systemd 原生 `WatchdogSec`：daemon 发 sd_notify 心跳，超时无心跳
@@ -57,13 +57,13 @@ def spawn_agent(unit: str, source_dir: str, home: str, host: str, port: int, *,
         "-p", "RestartSec=5",
         "-p", "TimeoutStopSec=20",
     ]
-    # sd_notify 心跳只有内核 ≥ 2.9.133 会发；老内核配 WatchdogSec 会被周期性
+    # sd_notify 心跳只有内核 ≥ 2.10.0 会发；老内核配 WatchdogSec 会被周期性
     # 误杀，所以按实例版本有条件启用。
     try:
         _v = tuple(int(x) for x in (version or "").split(".")[:3])
     except ValueError:
         _v = ()
-    if len(_v) == 3 and _v >= (2, 9, 133):
+    if len(_v) == 3 and _v >= (2, 10, 0):
         cmd += ["-p", "Type=notify", "-p", "NotifyAccess=main",
                 "-p", "WatchdogSec=1800"]
     if url:
@@ -78,7 +78,7 @@ def spawn_agent(unit: str, source_dir: str, home: str, host: str, port: int, *,
 def stall_timer_remove(unit: str) -> None:
     """清理旧版内核遗留的呼吸看门狗 timer（<unit>-stall.timer/.service）。
 
-    v2.9.133 起内核不再带 stall_check.py / 自建看门狗——新部署用单元
+    v2.10.0 起内核不再带 stall_check.py / 自建看门狗——新部署用单元
     `WatchdogSec` + sd_notify。本函数只做存量清理：停单元、删文件、
     daemon-reload；找不到/没权限一律静默（清理不是硬依赖）。"""
     tunit = f"{unit}-stall"

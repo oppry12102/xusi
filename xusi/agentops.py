@@ -749,8 +749,8 @@ def _wait_ready(agent: dict, timeout: float | None = None, *, rt=None) -> None:
         timeout = _WAIT_DOCKER if rt is dockerctl else _WAIT_SYSTEMD
     unit = get_config().unit_name(agent["id"])
     marker = _home(agent) / "data" / "serve_ready.json"
-    # 存量兼容（过渡）：< 2.9.133 的内核写的是 stall_floor.json。舰队全升到
-    # 2.9.133 后删掉这一行——同一事实不留两份。
+    # 存量兼容（过渡）：< 2.10.0 的内核写的是 stall_floor.json。舰队全升到
+    # 2.10.0 后删掉这一行——同一事实不留两份。
     legacy = _home(agent) / "data" / "stall_floor.json"
     started = time.time() - 2            # 容 2 秒：拉起返回到走到这里的窗口
     deadline = time.monotonic() + timeout
