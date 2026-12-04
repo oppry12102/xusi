@@ -6,12 +6,10 @@ manager 与 agent 之间只有**一条写**通道——管理邮箱（内核 v2.
   post() 同语义；账本只增不减，投信历史即账本行，无需双写保历史）；
 - 收信：读同一账本的 outbox 行（内核 send_mail 工具写，sender=brain）。
 
-只读观察收窄为两条（详情页事件流/工具统计/会话 banner 用）：
-- HTTP GET /v1/events、/v1/status（observe，见下）；观察台 token 缺失时
-  xusi 自动签发一枚写进 data/webui_tokens.json（内核每次校验都重读该文件，
-  免重启生效）；
-- 会话索引读磁盘 facts.db 的 session_end 行（sessions，不依赖 HTTP/token，
-  agent 停机也能看历史呼吸）。
+只读观察一律读盘（详情页事件流/工具统计/会话 banner 用；agent 停机也能读）：
+- events：data/events.jsonl 尾部；status：data/ + 事实账推导（observe，见下）；
+- 会话索引读磁盘 facts.db 的 session_end 行（sessions）。
+内核 v2.10.12 起观察台移出内核——xusi 不再走 agent HTTP、不签发观察 token。
 
 其余界面全部取消：不调 xuseek CLI（init/token/capabilities）、
 不再渲染（重写）config.toml（创建时渲染一次出生配置，此后归 agent 自治）、
@@ -23,7 +21,7 @@ spawn `xuseek.sh serve` / stop / SIGSTOP / SIGCONT / 日志。**双运行时**�
 systemdctl.py 或 dockerctl.py（Runtime 协议，函数形状对齐）——其余
 代码不感知进程载体。
 
-参数事实源：注册表（etc/agents.json）只记簿记（name/note/port/expose/roots 快照等）；
+参数事实源：注册表（etc/agents.json）只记簿记（name/note/roots 快照等）；
 mission/budgets 在创建时渲染进 config.toml 后不再管理，
 改它们走投信让 agent 自己改（内核每轮热重载）。**brains 例外**——
 patch_agent 按密钥池手术式重渲染 [brain] + [brains.*] 段，其余段逐字节
@@ -39,8 +37,6 @@ import re
 import secrets
 import shutil
 import subprocess
-import socket
-import threading
 import time
 import tomllib
 import zlib
@@ -53,7 +49,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from . import (barectl, brains, dockerctl, factsdb, localshare, ports, registry,
+from . import (barectl, brains, dockerctl, factsdb, localshare, registry,
                systemdctl, versions)
 from .config import get_config
 
@@ -130,13 +126,6 @@ def gen_id(_name: str = "", taken: set[str] | None = None) -> str:
             return aid
 
 
-def _console(agent: dict) -> bool:
-    """该 agent 起不起内核观察台（HTTP 管理页）。新建缺省关（观察由管理面读
-    data/ 落盘文件承担）；存量记录无此字段 = 开（它们本就是带观察台创建的，
-    行为不变——要关走改参）。"""
-    return bool(agent.get("console", True))
-
-
 def _home(agent: dict) -> Path:
     return get_config().instance_home(agent["id"])
 
@@ -154,10 +143,6 @@ def _rt(agent: dict):
     if rt == "bare":
         return barectl
     return systemdctl
-
-
-def _listen_host(agent: dict) -> str:
-    return "0.0.0.0" if agent.get("expose") else "127.0.0.1"
 
 
 def _source_for(agent: dict) -> Path:
@@ -188,9 +173,8 @@ def _spawn_unit(agent: dict) -> None:
         for ln in localshare.ensure_system(_home(agent)):
             print(f"  {ln}")
     rt.spawn_agent(cfg.unit_name(agent["id"]), str(src),
-                   str(_home(agent)), _listen_host(agent), agent["port"],
-                   version=str(agent.get("source_version") or ""),
-                   console=_console(agent))
+                   str(_home(agent)),
+                   version=str(agent.get("source_version") or ""))
 
 
 # ── 生命周期 ─────────────────────────────────────────────────────────
@@ -444,14 +428,12 @@ def _rewrite_display_timezone(agent: dict, tz: str) -> None:
 
 
 def create_agent(name: str, mission: str, brain_list: list[str], *,
-                 expose: bool = False, port: int | None = None,
                  budgets: dict | None = None, note: str = "",
                  source_version: str = "",
                  roots: list | None = None,
                  extra_config: str = "",
                  runtime: str = "",
-                 timezone: str = "",
-                 console: bool = False) -> dict:   # 注：形参遮蔽 datetime.timezone——本函数不用后者
+                 timezone: str = "") -> dict:
     """创建并启动一个 agent：渲染出生 config.toml → 注册 → 按 runtime 拉起
     （systemd 直跑 / docker 容器）→ 启动验收。
 
@@ -464,7 +446,7 @@ def create_agent(name: str, mission: str, brain_list: list[str], *,
     删除时随 home 进 .trash）；缺省 → 版本仓库最新包（每 agent 自带私有副本，
     实例自洽可单独迁移；仓库为空报错，见 _resolve_source_choice）。过创建地板
     （≥ versions.CREATE_FLOOR）：出生供给须经 config [provision] 由内核物化、
-    守护可不带观察台——管理面不往 workspace/ 写任何文件。
+    守护为纯身体（无观察台）——管理面不往 workspace/ 写任何文件。
 
     id：agent-<4-hex>，起号前两处查重——本机注册表 + 缺省根目录（引路星）在册号
     （根不可达则拒建；见 gen_id）。落下来就是目录名 / 容器名，终身不变。
@@ -474,10 +456,6 @@ def create_agent(name: str, mission: str, brain_list: list[str], *,
     不给（None）= 用缺省根 etc/xusi.toml [[default_roots]]（引路星是全舰的根目录，
     四条创建路径一致）；显式给空列表 [] = 不接根（根本身等特例）。
 
-    console（可选，已退役）：内核 v2.10.12 起观察台移出内核（deploy/console 部署侧
-    可选件）；本参数仅为注册表兼容保留，不再影响部署渲染。缺省关——观察由
-    管理面读 data/ 落盘文件承担；开了才有 /ui/ 与 /v1/*。端口照常预留（以后
-    改参打开即用）。创建后可经 patch_agent 开关（需重启）；内核须 ≥ CREATE_FLOOR。
     extra_config（可选）：管理员自由 TOML
     原样追加（落盘前整体校验，见 brains.render_agent_config）。
 
@@ -503,13 +481,13 @@ def create_agent(name: str, mission: str, brain_list: list[str], *,
     src_ver = _resolve_source_choice((source_version or "").strip())
     # 前置早校验（在持锁/解压之前失败——零副作用）：
     # ① 创建地板：单一闸门——低于 CREATE_FLOOR 的内核不支持 [provision] 出生
-    #    物化与 serve --no-console，新建一律拒绝（升级/恢复另用 KERNEL_FLOOR）
+    #    物化与纯守护身体，新建一律拒绝（升级/恢复另用 KERNEL_FLOOR）
     # ② 本机 docker 环境可用（daemon + compose 插件；权限不足给可行动提示）
     if not versions.at_least(src_ver, versions.CREATE_FLOOR):
         raise AgentError(
             f"所选内核版本 {src_ver} 过旧——管理面新建已收敛到内核 ≥ "
             f"{versions.CREATE_FLOOR}（出生供给经 config [provision] 由内核首启物化、"
-            f"守护可不带观察台；管理面不再往 workspace/ 写文件）。"
+            f"身体为纯守护；管理面不再往 workspace/ 写文件）。"
             f"请向版本仓库投放新版本包（versions/，见 docs/versions.md）")
     if runtime == "docker":
         ok, hint = dockerctl.docker_available()
@@ -522,15 +500,12 @@ def create_agent(name: str, mission: str, brain_list: list[str], *,
         roots = [dict(r) for r in cfg.default_roots]
     roots_norm = _validate_roots(roots)
 
-    # 端口分配 → 注册表落盘必须整体持锁（ports.ALLOC_LOCK 进程内 + registry
-    # 跨进程 flock——CLI 进程与 serve 进程并发 create 时不撞端口）：窗口内含
-    # 解压与渲染（分钟级）。锁内串行——create 本就是低频 admin 操作。
-    # gen_id 也进锁：它的注册表查重只有在锁内做才靠得住（锁外摇号 =
-    # 两边各查一次空表、双双落同一个号）。
-    with ports.ALLOC_LOCK, registry.file_lock():
+    # 注册表落盘持跨进程 flock：CLI 与 serve 并发 create 不互相覆盖；gen_id
+    # 也进锁——锁外摇号 = 两边各查一次空表、双双落同一个号。锁窗口含解压与
+    # 渲染（分钟级）；create 本就是低频 admin 操作。
+    with registry.file_lock():
         taken = _root_directory_ids()                   # 根目录在册号（引路星）
         agent_id = gen_id(taken=taken)                  # 注册表 + 根目录两处查重
-        port = ports.allocate(port)                      # 端口照常预留（观察台以后开即用）
         home = cfg.instance_home(agent_id)
         unit = cfg.unit_name(agent_id)
 
@@ -540,9 +515,6 @@ def create_agent(name: str, mission: str, brain_list: list[str], *,
             "mission": mission,
             "brains": list(brain_list),
             "budgets": budgets or {},
-            "expose": bool(expose),
-            "port": port,
-            "console": bool(console),
             "desired_state": "running",
             "note": note,
             "timezone": tz,
@@ -582,10 +554,10 @@ def create_agent(name: str, mission: str, brain_list: list[str], *,
         else:
             _fail(e)
 
-    audit("agent.create", agent=agent_id, name=rec["name"], port=port,
-          expose=expose, brains=brain_list, source=src_ver,
+    audit("agent.create", agent=agent_id, name=rec["name"],
+          brains=brain_list, source=src_ver,
           source_defaulted=not (source_version or "").strip(),
-          roots=len(roots_norm), runtime=runtime, timezone=tz, console=bool(console),
+          roots=len(roots_norm), runtime=runtime, timezone=tz,
           root_ids_checked=len(taken))      # 起号前到根目录查重的证据
     return get_agent_or_404(agent_id)
 
@@ -677,75 +649,23 @@ def spawn_and_verify(rec: dict) -> None:
     _wait_ready(rec, rt=_rt(rec))
 
 
-# wait_health 缺省验收窗（rt 感知，显式传值优先——reconcile 用 60s 短窗）：
+# 启动验收窗（rt 感知，显式传值优先——reconcile 用 60s 短窗）：
 _WAIT_SYSTEMD = 90.0     # systemd 拉起即进程在：90s 足够区分「慢」与「起不来」
 _WAIT_DOCKER = 360.0     # docker 首启自建 venv 现装依赖（实测 6~51s，冷缓存/
-                         # 弱网更久），与 compose healthcheck start_period 300s
-                         # 同口径再留一分钟余量
-
-
-def wait_health(port: int, agent_id: str, timeout: float | None = None, *, rt=None) -> None:
-    """启动验收：进程载体 active（systemd 单元 / docker 容器，按 runtime 分派）
-    且端口已进入监听（ss；host 网络下容器监听同样出现在宿主 ss 表）。失败抛
-    AgentError（附日志尾部）。
-
-    HTTP /v1/health 探活已取消（xusi 与 agent 只剩邮箱通道）——内核 serve 先
-    跑 preflight（config 缺失则写模板、同档无可用大脑则退出）才起 uvicorn：
-    端口进入监听 = preflight 已通过；preflight 失败时端口不会绑定，错误经
-    日志尾部暴露。绑端口之后的崩溃由 Restart=always / unless-stopped 兜底。
-
-    主机缺 ss 时降级为 loopback connect 试探——ss 缺失会让
-    _kernel_listening_ports 恒空集，健康 agent 也会验收超时（被误销毁）。
-
-    timeout：None（缺省）= 按 rt 取档——docker 360s（容器首次拉起/镜像就绪）/ 
-    systemd 90s；显式传值优先。
-
-    rt：Runtime 模块；调用方几乎都已有 agent dict（_rt(agent) 即得），传入
-    免多读一次注册表。None 时回退注册表查询（兼容旧调用）。"""
-    if rt is None:
-        rt = _rt(registry.get_agent(agent_id) or {})
-    if timeout is None:
-        timeout = _WAIT_DOCKER if rt is dockerctl else _WAIT_SYSTEMD
-    unit = get_config().unit_name(agent_id)
-    have_ss = shutil.which("ss") is not None
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if rt.unit_state(unit) != "active":
-            time.sleep(0.6)
-            continue
-        listening = (port in ports._kernel_listening_ports()
-                     if have_ss else _loopback_listening(port))
-        if listening:
-            return
-        time.sleep(0.6)
-    log = rt.journal_tail(unit, 20)
-    raise AgentError(f"agent 启动后 {timeout:.0f}s 未通过验收"
-                     f"（进程载体未 active 或端口 {port} 未监听）。日志尾部：\n{log}")
-
-
-def _loopback_listening(port: int) -> bool:
-    """缺 ss 时的端口验收降级：TCP connect 试探 127.0.0.1（agent 监听
-    0.0.0.0 或 127.0.0.1 均可达）。"""
-    try:
-        with socket.create_connection(("127.0.0.1", port), timeout=0.5):
-            return True
-    except OSError:
-        return False
+                         # 弱网更久）留足余量
 
 
 def _wait_ready(agent: dict, timeout: float | None = None, *, rt=None) -> None:
-    """启动验收（按观察台开关分派）。开着 → wait_health（载体 active 且端口进入
-    监听）；关着 → 载体 active 且内核守护已在本载体里启动过。
+    """启动验收：载体 active 且内核守护已在本载体里启动过（内核 v2.10.12 起
+    观察台移出内核，验收不再看任何 HTTP 端口）。
 
-    关着时的就绪证据取内核自己的账本事实（v2.10.9）：`serve_ready` 行——守护
+    就绪证据取内核自己的账本事实（v2.10.9）：`serve_ready` 行——守护
     大循环已进过一轮 = 预检已过；预检没过（config 坏 / 无可用大脑）就进不了
     大循环，不会落这行——与「端口进入监听 = 预检已通过」同构，且不依赖 HTTP。
     行的 at 须晚于本次拉起时刻（上一世留下的存量行不算数）。
     兼容：2.10.0–2.10.8 内核仍写 data/serve_ready.json，更老的写 stall_floor.json
     ——两条文件兜底保留，全舰升级到 ≥2.10.9 后删。
     失败抛 AgentError（附日志尾部）。"""
-    if _console(agent):
-        return wait_health(agent["port"], agent["id"], timeout, rt=rt)
     if rt is None:
         rt = _rt(agent)
     if timeout is None:
@@ -909,10 +829,8 @@ def restart(agent_id: str) -> dict:
     if rt.unit_state(unit) == "active":
         _notify_carrier_op(agent_id, "重启", rt, unit)
     # 走 _respawn（停旧载体 → 重渲染拉起），不用 rt.restart：`compose restart` /
-    # `systemctl restart` 只重启现有载体、沿用旧的启动参数——改参（expose /
-    # console）只保存再重启的话，注册表里的新值永远不生效（实证：观察台开了、
-    # 容器还是 serve --no-console，端口验收等到超时；expose 同病，只是验收照样
-    # 能过、一直没响）。与「改参并立即重启」同一条路，注册表现行参数恒跟上。
+    # `systemctl restart` 只重启现有载体、沿用旧的启动参数——重渲染拉起保证
+    # 注册表现行参数恒跟上。
     _respawn(agent)
     return _finalize(agent_id, "running", "restart")
 
@@ -1070,35 +988,26 @@ def delete(agent_id: str) -> dict:
         except Exception:
             pass
     registry.remove_agent(agent_id)
-    audit("agent.delete", agent=agent_id, port=agent["port"], trash=str(dest),
+    audit("agent.delete", agent=agent_id, trash=str(dest),
           runtime=agent.get("runtime") or "systemd")
     return {"id": agent_id, "deleted": True, "moved_to": str(dest)}
 
 
 # ── 改参 ─────────────────────────────────────────────────────────────
 
-# 可改字段 = 簿记层（name/note）+ 进程层（expose）+ 大脑（brains，
-# 手术式重渲染 config.toml 的 [brain] + [brains.*] 段，下次呼吸生效）。
-# port 创建后固定——agent 对外联络 = ip+port，改端口等于换地址，断的是
-# 已建立的互联与观测台入口；要换端口只能删了重建（或克隆到新端口）。
+# 可改字段 = 簿记层（name/note）+ 大脑（brains，手术式重渲染 config.toml 的
+# [brain] + [brains.*] 段，下次呼吸生效）+ runtime + timezone。
 # mission/budgets 在创建后归 agent 自治——改它们请投信让 agent 自己
 # 修改自己的 config.toml（内核每轮热重载）。
-_PATCHABLE = {"name", "note", "expose", "brains", "runtime", "timezone", "console"}
+_PATCHABLE = {"name", "note", "brains", "runtime", "timezone"}
 
 _AGENT_OWNED = {
     "mission": "使命已由 agent 自治：请投信让它自己修改 config.toml（内核每轮热重载）",
     "budgets": "预算已由 agent 自治：请投信让它自己修改 config.toml 的 [limits] 段",
 }
 
-_IMMUTABLE = {
-    "port": "端口创建后固定（agent 对外联络 = ip+port，改端口等于换地址）",
-}
-
-
 def patch_agent(agent_id: str, changes: dict, *, apply_restart: bool = False) -> dict:
-    """改参。name/note 写注册表即生效；expose / console 改的是进程启动参数
-    （观察台开 ↔ 关：serve --host/--port ↔ serve --no-console），返回
-    restart_required，?apply=restart 立即执行；brains 手术式重渲染
+    """改参。name/note 写注册表即生效；brains 手术式重渲染
     config.toml 大脑段（下次呼吸生效，不重启），返回 brains_effective。
     timezone 改写 config.toml 的 display_timezone 单键（下次呼吸生效，不重启）。
     runtime 切换进程载体（systemd/docker），须停止态、切换后不自动启动。
@@ -1114,10 +1023,6 @@ def patch_agent(agent_id: str, changes: dict, *, apply_restart: bool = False) ->
         raise AgentError(
             f"这些字段已由 agent 自治：{', '.join(owned)}。"
             f"{_AGENT_OWNED[owned[0]]}")
-    fixed = sorted(b for b in bad if b in _IMMUTABLE)
-    if fixed:
-        raise AgentError(
-            f"这些字段创建后不可改：{', '.join(fixed)}。{_IMMUTABLE[fixed[0]]}")
     if bad:
         raise AgentError(f"不可修改的字段：{', '.join(sorted(bad))}（可改：{', '.join(sorted(_PATCHABLE))}）")
 
@@ -1195,26 +1100,11 @@ def patch_agent(agent_id: str, changes: dict, *, apply_restart: bool = False) ->
                 pass
 
     hot = {}       # 写注册表即生效
-    need_restart = False
 
     if "name" in changes:
         hot["name"] = str(changes["name"]).strip() or agent["name"]
     if "note" in changes:
         hot["note"] = str(changes["note"])
-    # expose 是剩下的进程层可改参数（port 已固定，见 _IMMUTABLE）
-    if "expose" in changes and bool(changes["expose"]) != bool(agent.get("expose")):
-        hot["expose"] = bool(changes["expose"])
-        need_restart = True
-    # 观察台开关：关 → 守护不带 HTTP（serve --no-console，内核 ≥ CREATE_FLOOR 才认
-    # 这个旗标——更老的内核会当未知参数崩循环，先升级）；开 → 任何内核都行
-    if "console" in changes and bool(changes["console"]) != _console(agent):
-        if not changes["console"] and not versions.at_least(
-                str(agent.get("source_version") or ""), versions.CREATE_FLOOR):
-            raise AgentError(
-                f"关闭观察台须内核 ≥ {versions.CREATE_FLOOR}（该 agent 现为 "
-                f"{agent.get('source_version') or '?'}）——先升级内核再改参")
-        hot["console"] = bool(changes["console"])
-        need_restart = True
     if runtime_new is not None:
         hot["runtime"] = runtime_new
 
@@ -1225,7 +1115,7 @@ def patch_agent(agent_id: str, changes: dict, *, apply_restart: bool = False) ->
     # 专属 token 签发/吊销（伪字段，独立于普通改参；audit 不记 token 值）
     issued_token = None
     if at_action == "regen":
-        issued_token = secrets.token_urlsafe(32)   # 43 字符，与观察台 token 同规格
+        issued_token = secrets.token_urlsafe(32)   # 43 字符（专属 token）
         registry.update_agent(agent_id, {"access_token": {
             "token": issued_token, "created_at": registry.now_iso()}})
         audit("agent.token.regen", agent=agent_id)
@@ -1234,9 +1124,6 @@ def patch_agent(agent_id: str, changes: dict, *, apply_restart: bool = False) ->
         audit("agent.token.clear", agent=agent_id)
 
     restarted = False
-    if need_restart and apply_restart:
-        _respawn(next_rec)
-        restarted = True
     ad: dict[str, Any] = {"fields": sorted(changes), "restarted": restarted}
     if brains_new is not None:
         ad.update(brains=brains_new, brains_effective="next_breath")
@@ -1253,7 +1140,7 @@ def patch_agent(agent_id: str, changes: dict, *, apply_restart: bool = False) ->
                            "created_at": (at or {}).get("created_at")}
     if issued_token:
         out["access_token_issued"] = issued_token
-    out = {**out, "restart_required": need_restart, "restarted": restarted}
+    out = {**out, "restart_required": False, "restarted": restarted}
     if brains_new is not None:
         out["brains_effective"] = "next_breath"   # 下次呼吸生效，不重启
     if tz_new is not None:
@@ -1262,10 +1149,8 @@ def patch_agent(agent_id: str, changes: dict, *, apply_restart: bool = False) ->
 
 
 def _respawn(agent: dict) -> None:
-    """带参数重渲染的重启（expose / console 开关；port 创建后固定）：stop 旧
-    载体 → 重新拉起（docker 侧 down 旧容器，spawn 重渲染含新 --host /
-    --no-console）。冻结态先解冻（同 stop——冻结进程收不到 SIGTERM）。
-    「改参并立即重启」与 `restart` 命令都走这里。"""
+    """重渲染重启：stop 旧载体 → 重新拉起（docker 侧 down 旧容器，spawn 重渲染）。
+    冻结态先解冻（同 stop——冻结进程收不到 SIGTERM）。`restart` 命令走这里。"""
     unit = _unit(agent)
     rt = _rt(agent)
     if rt.unit_state(unit) == "active":
@@ -1302,16 +1187,12 @@ def status(agent_id: str, *, mask_roots: bool = False) -> dict:
         "mission": agent["mission"],
         "brains": agent["brains"],
         "budgets": agent.get("budgets", {}),
-        "port": agent["port"],
-        "expose": agent.get("expose", False),
-        "console": _console(agent),
         "note": agent.get("note", ""),
         "source_version": agent.get("source_version", ""),
         "access_token": at_meta,
         "roots": roots,
         "desired_state": agent.get("desired_state", "running"),
         "runtime": agent.get("runtime") or "systemd",
-        "listen_host": _listen_host(agent),
         "created_at": agent.get("created_at"),
         "updated_at": agent.get("updated_at"),
         "fetched_at": _iso(),
@@ -1322,7 +1203,7 @@ def status(agent_id: str, *, mask_roots: bool = False) -> dict:
 
 
 def _daemon_probe(agent: dict) -> dict | None:
-    """内核自报呼吸状态（/v1/status 的 daemon 段，只读观察）。
+    """呼吸状态（由 data/ 落盘 + 事实账推导；只读观察）。
 
     任何失败 → None——卡片/详情回退「进程存活」语义，不因观察不可达报错
     （观察失败的原因已由事件 tab 的错误路径各自呈现）。"""
@@ -1343,163 +1224,17 @@ def logs(agent_id: str, n: int = 200) -> dict:
 
 # ── 观察（只读 HTTP 两条：events/status）与会话（磁盘）────────────────
 
-_OBSERVE_TIMEOUT = 6.0
-_TOKEN_LABEL = "xusi-observe"
-_TOKEN_CAP = 3          # 补签时 xusi-observe token 封顶——401 持续时文件不随请求增长
-_TOKEN_LOCK = threading.Lock()
-
-
-def _read_tokens(agent: dict) -> dict[str, dict]:
-    """agent 的 data/webui_tokens.json：{token: {label, created_at}}。缺失/坏文件 → {}。"""
-    p = _home(agent) / "data" / "webui_tokens.json"
-    try:
-        data = json.loads(p.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except Exception:
-        return {}
-
-
-def _write_tokens(agent: dict, toks: dict[str, dict]) -> None:
-    """原子落盘：同目录临时文件 + os.replace。内核每请求重读该文件，
-    非原子写会让它读到半截 JSON（该请求的全部观察台凭证瞬时失效）。
-
-    与内核 tokens.py 的并发写没有共享锁：撤销与补签同一毫秒窗时可能把刚
-    撤销的 token 写回去（窗口极小、双方都是低频管理操作）——原子写至少
-    保证内核永不见半截文件。"""
-    p = _home(agent) / "data" / "webui_tokens.json"
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(f"{p.name}.tmp-{uuid.uuid4().hex[:6]}")
-    tmp.write_text(json.dumps(toks, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, p)
-
-
-def _observe_token(agent: dict, *, force_new: bool = False) -> str:
-    """观察台 token：读文件首个；文件空/缺失或 force_new（401 后补签）时自动
-    签发一枚并 merge 写回——锁内重读再写，并发签发不互相覆盖（merge 不覆盖）。
-
-    补签时按 created_at 修剪自家旧 token（保最新 _TOKEN_CAP 枚，别人的不碰）：
-    若内核是不逐请求重读 token 文件的旧版本（每 agent 自带源码快照），401 会
-    持续，不修剪则文件随请求无限增长。写的是内核 tokens.py 的原始文件格式
-    （json.dumps ensure_ascii=False indent=2），token 用 secrets.token_urlsafe(32)
-    与内核一致；内核 require_token 每请求重读该文件，免重启生效。"""
-    with _TOKEN_LOCK:
-        toks = _read_tokens(agent)
-        if toks and not force_new:
-            return next(iter(toks))
-        if not _home(agent).exists():
-            raise AgentError("实例目录不存在")
-        raw = secrets.token_urlsafe(32)
-        toks = _read_tokens(agent) or {}   # 锁内重读：保留并发写下的其它 token
-        if force_new:
-            mine = sorted(
-                ((t, m) for t, m in toks.items()
-                 if isinstance(m, dict) and m.get("label") == _TOKEN_LABEL),
-                key=lambda x: (x[1] or {}).get("created_at", ""))
-            for t, _m in mine[:max(0, len(mine) - (_TOKEN_CAP - 1))]:
-                del toks[t]
-        toks[raw] = {"label": _TOKEN_LABEL, "created_at": _iso()}
-        _write_tokens(agent, toks)
-        return raw
-
-
-def observe_token(agent_id: str, *, force_new: bool = False) -> str:
-    """签发/轮换 agent 观察台 token（公开包装，CLI `observe-token` 用）。
-
-    serve 进程在 observe() 里自动签发；CLI-only 机器没有 serve，管理员用此命令
-    手动签发一枚（写 data/webui_tokens.json，内核每请求重读，免重启生效）。"""
-    return _observe_token(get_agent_or_404(agent_id), force_new=force_new)
-
-
-def ui_url(agent_id: str) -> dict:
-    """观测台直连入口：<host>:<port>/ui/?token=<观察 token>。
-
-    不再走管理面反代（/px 已删）——浏览器直连 agent 端口；token 复用
-    observe 的自动签发（缺失写 data/webui_tokens.json，内核每请求重读）。
-    host 由前端按浏览器视角拼（location.hostname）——管理面可能被远程
-    浏览器访问；agent 未运行 → active=false（前端置灰）。"""
-    agent = get_agent_or_404(agent_id)
-    if not _console(agent):      # 观察台关着：没有入口——前端据此置灰并提示可改参打开
-        return {"id": agent_id, "port": agent["port"], "token": "",
-                "expose": bool(agent.get("expose")), "enabled": False,
-                "active": _rt(agent).unit_state(_unit(agent)) == "active"}
-    tok = _observe_token(agent)
-    return {
-        "id": agent_id,
-        "port": agent["port"],
-        "token": tok,
-        "expose": bool(agent.get("expose")),
-        "enabled": True,
-        "active": _rt(agent).unit_state(_unit(agent)) == "active",
-    }
-
-
-def _get(agent: dict, path: str, token: str) -> tuple[int, dict | None]:
-    """观察 GET（纯标准库 urllib——CLI 全路径零第三方依赖，远端零管理机
-    无 venv/httpx 也能读事件流）。HTTP 非 2xx 也返回状态码与 body（尽量按
-    JSON 解，非 JSON body 返回 None——调用方要能区分「坏 body」与「空对象
-    {}」，见 observe 的端口占用诊断）；网络层错误（拒绝连接/超时）上抛
-    URLError/TimeoutError，由调用方统一转 AgentError。"""
-    import urllib.error
-    import urllib.request
-    req = urllib.request.Request(
-        f"http://127.0.0.1:{agent['port']}{path}",
-        headers={"Authorization": f"Bearer {token}"})
-    try:
-        with urllib.request.urlopen(req, timeout=_OBSERVE_TIMEOUT) as r:
-            status, raw = r.status, r.read()
-    except urllib.error.HTTPError as e:
-        status, raw = e.code, e.read()
-    try:
-        data = json.loads(raw.decode())
-    except (ValueError, UnicodeDecodeError):
-        data = None
-    return status, data
-
-
 def observe(agent_id: str, what: str, limit: int = 80) -> Any:
     """只读观察：events / status 两条窄通道（详情页事件流/工具统计/会话 banner）。
 
-    观察台关着（新 agent 缺省）→ 管理面直接读实例的落盘文件（data/events.jsonl
-    尾部；status 由 data/ + 账本推导，与内核接口同形同规则）——内核的观察面本来
-    就是「从 data/ 落盘文件全量推导」，HTTP 只是它自带的一个读法。停机也能读
-    （磁盘事实）。带 observed_via="files" 标记。
-
-    观察台开着 → 走内核 HTTP：token 缺失自动签发（写 data/webui_tokens.json）；
-    401 补签一枚重试一次，仍 401 才报错。events 读内核 events.recent（文件尾部），
-    status 原样透传内核 dict。"""
+    一律读实例落盘文件（data/events.jsonl 尾部；status 由 data/ + 账本推导）——
+    内核 v2.10.12 起观察台已移出内核，管理面不再依赖 agent HTTP。停机也能读
+    （磁盘事实）。"""
     agent = get_agent_or_404(agent_id)
     if what not in ("events", "status"):
         raise AgentError("观察项须为 events/status 之一")
     limit = max(1, min(int(limit), 500))
-    if not _console(agent):
-        return _observe_files(agent, what, limit)
-    unit = _unit(agent)
-    rt = _rt(agent)
-    if rt.unit_state(unit) != "active":
-        raise AgentError("agent 未在运行")
-    if rt.main_stopped(unit):
-        # 暂停（SIGSTOP）单元仍 active、端口还挂着，但进程不响应——
-        # 不拦的话每个 tab 挂满 6s 超时才失败；先探 /proc（同 stop/restart）
-        raise AgentError("agent 进程已暂停（SIGSTOP 冻结）——先「续跑」再观察")
-    path = f"/v1/{what}" if what == "status" else f"/v1/events?limit={limit}"
-    try:
-        status, data = _get(agent, path, _observe_token(agent))
-        if status == 401:
-            # 内核判定手里 token 失效（文件被改/撤销）——补签一枚再试一次
-            status, data = _get(agent, path, _observe_token(agent, force_new=True))
-        if status == 401:
-            raise AgentError("观察台 token 全部失效（重新签发一个）")
-        if status != 200:
-            raise AgentError(f"上游 HTTP {status}")
-        if not isinstance(data, dict):
-            # 端口被非 xuseek 服务占用等：200 但响应不是 JSON（_get 对解不动
-            # 的 body 返回 None——不能吞成 {}，否则这里永远进不来）
-            raise AgentError("上游响应不是 JSON（端口可能被非 xuseek 服务占用）")
-    except (urllib.error.URLError, TimeoutError) as e:
-        raise AgentError(f"无法连接 agent 内核（{type(e).__name__}）") from None
-    if what == "events" and isinstance(data, dict):
-        return data.get("events", [])
-    return data
+    return _observe_files(agent, what, limit)
 
 
 def _events_tail(path: Path, n: int) -> list[dict]:
@@ -1580,7 +1315,7 @@ def _daemon_block(home: Path) -> dict:
 
 
 def _observe_files(agent: dict, what: str, limit: int) -> Any:
-    """观察台关着时的观察通道：直接读实例落盘文件（内核观察面的本源）。"""
+    """观察通道：直接读实例落盘文件（events.jsonl / data / 事实账）。"""
     home = _home(agent)
     if what == "events":
         return _events_tail(home / "data" / "events.jsonl", limit)

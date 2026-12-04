@@ -32,7 +32,6 @@
 | `GET /api/brains` | admin | 密钥池摘要（**不回 api_key**）：`[{name, base_url, model, has_key}]` |
 | `GET /api/default-roots` | admin | 缺省根智能体（`etc/xusi.toml` 的 `[[default_roots]]`，创建对话框预填；**每次直读盘面，换根 token 改 toml 即生效、免重启**）：`{"roots":[{address, token}]}` |
 | `GET /api/versions` | admin | xuseek-v2 版本仓库清单（创建时 `source_version` 用它） |
-| `GET /api/ports/available?count=10` | admin | 可用端口（自动分配下拉用） |
 | `GET /api/hosts` | admin | 远端机器清单（etc/hosts.toml；WebUI「远端机器」页用；**密码先明文回显**） |
 | `PUT /api/hosts` | admin | 整表替换清单（原子写 600；条目字段白名单见 remote.HOST_FIELDS，name/host/user 缺一报 400）。保留键（key/dir/python/brains/via）未出现的从盘面旧条目带回——旧条目匹配先按 host+user+port、miss 再按 name；键**出现且为 null** = 显式清除（TOML 无 null，落盘即键不存在）。注意：不要回放「未设字段补 null」的模板/往返件，会把保留键静默清掉 |
 | `POST /api/hosts/probe` | admin | 单机连通体检（加入/编辑前 ssh 校验；永远 200，`{ok, hostname?, seconds?, error?}`） |
@@ -55,7 +54,6 @@
 | `GET /api/remote/agents/{id}/events?limit=80&host=X` | admin | 事件流一次性快照（ssh 观察通道，与本地同一条 observe 实现；内存环形缓冲） |
 | `GET /api/remote/agents/{id}/boot?host=X` | admin | BOOT.md 自述全文（磁盘文件，agent 停机也能看） |
 | `GET/POST/DELETE /api/remote/agents/{id}/fs*?host=X` | admin | 文件通道远端镜像（见 §5）：ssh 执行远端 `xusi fs-*`，校验在远端发生 |
-| `POST /api/remote/agents/{id}/observe-token?host=X` | admin | 观察台 token（卡片「观察台 ↗」直连用） |
 | `POST /api/remote/install?host=X` | admin | 一键接入（python3.12+linger+推代码+播种 brains+自检；2-5 分钟，幂等） |
 | `POST /api/remote/adopt?host=X` | admin | 一键收编存量部署（探测根→回写清单→升级→停 serve→验证；幂等） |
 | `POST /api/remote/upgrade?host=X` | admin | 重推代码 tar（管理面升级 / 内核版本发布） |
@@ -80,7 +78,7 @@
 curl -X POST http://SERVER:8601/api/agents \
      -H "Authorization: Bearer <admin token>" -H "Content-Type: application/json" \
      -d '{"name":"astronomy","mission":"持续跟踪近地小行星……",
-          "brains":["deepseek-v4-pro","glm-5.3","kimi"],"expose":false,"note":"","source_version":"",
+          "brains":["deepseek-v4-pro","glm-5.3","kimi"],"note":"","source_version":"",
           "runtime":"systemd",
           "roots":[{"address":"https://root.example.com","token":"rt-…"}],
           "extra_config":""}'
@@ -95,11 +93,10 @@ curl -X POST http://SERVER:8601/api/agents \
   每模型一个平级条目，如 deepseek-v4-pro / glm-5.3-flash；不分级）
 - `source_version`：缺省 = 仓库最新版（解压成实例私有副本）；versions/ 是源码唯一
   事实源，仓库为空时创建报错。**创建地板**：新建只认 ≥ 2.10.1（出生供给经
-  config `[provision]` 由内核物化 + `serve --no-console`）——更低版本创建即 400；
+  config `[provision]` 由内核物化 + 身体纯守护）——更低版本创建即 400；
   升级目标 / 备份恢复仍用 ≥ 2.7.80
-- `console`（可选，缺省 false）：起不起内核自带的观察台（HTTP 管理页）。缺省关：
-  守护不绑端口，事件流 / 守护状态 / 会话 / Boot / 邮箱由 xusi 读 agent 的落盘
-  文件呈现；开了才有 `/ui/` 与 `/v1/*`。端口照常预留（`port`），改参打开即用。
+- 观察：xusi 直接读 agent 的落盘文件（事件 / 守护状态 / 会话 / Boot / 邮箱）；
+  内核 v2.10.12 起观察台移出内核，创建/改参不再有 console / expose / port 字段。
   id 由 xusi 起（`agent-<4-hex>`），起号前查本机注册表 + 根目录在册号（根目录
   问不到 → 400 拒建）
 - `budgets`：{max_rounds}——只认 `[limits] max_rounds`（max_seconds 已删除、
@@ -128,12 +125,10 @@ curl -X POST http://SERVER:8601/api/agents \
 
 ### 改参（PATCH）
 
-只接受：`name` / `note` / `expose` / `brains` / `runtime`，外加专属 token
+只接受：`name` / `note` / `brains` / `runtime` / `timezone`，外加专属 token
 伪字段 `access_token`。
 
 - `name`/`note`：写注册表即生效
-- `expose`：进程监听参数，返回 `restart_required: true`；
-  `?apply_restart=1` 保存并立即重启
 - `runtime`：切换进程载体（`systemd`/`docker`）。**须停止态**——运行中
   PATCH 返回 400（提示：停止 → 改参 → 启动）；切换时旧载体防御性清理
   （docker → compose down + 清渲染目录），**切换后不自动启动**。状态全在
@@ -188,18 +183,15 @@ curl 'http://SERVER:8601/api/agents/{id}/mailbox?box=outbox&limit=50' \
 
 | 端点 | 鉴权 | 说明 |
 |---|---|---|
-| `GET /api/agents/{id}/events?limit=80` | admin | 只读转发内核 `/v1/events`：`{"id","events":[...]}`。事件仅存于 agent 进程内存（环形缓冲，进程重启即清零）；limit 钳 1..500 |
-| `GET /api/agents/{id}/status` | admin | 只读转发内核 `/v1/status`（原样透传：daemon 状态 / 下次呼吸 / 工具统计） |
+| `GET /api/agents/{id}/events?limit=80` | admin | 事件流：读实例落盘 `data/events.jsonl` 尾部：`{"id","events":[...]}`（停机也能读）；limit 钳 1..500 |
+| `GET /api/agents/{id}/status` | admin | 状态快照：由 data/ + 账本推导（daemon 状态 / 版本 / 大脑可用性；停机也能读） |
 | `GET /api/agents/{id}/sessions?limit=30` | admin | 会话索引：读事实账 `session_end` 行尾部（最新在前）：`{"id","sessions":[...]}`。limit 钳 1..200 |
 | `GET /api/agents/{id}/sessions/{session_id}` | admin | 单口呼吸完整总结：读存档 `data/sessions/<id>.json` 的 result 段（session_end 索引已瘦身——final_summary/tokens/成本/时长全归存档）：`{"id","session_id","result":{...}}`。磁盘事实，停机也能看；存档缺失 400 |
 | `GET /api/agents/{id}/boot` | admin | Boot 自述：读磁盘 `workspace/BOOT.md` 全文（超 64000 字符截断打 `truncated`；缺失 → `exists:false`）。agent 停机也能看 |
-| `GET /api/agents/{id}/ui-url` | admin | 观测台直连入口 `{port, token, expose, active, enabled}`——浏览器直连 agent 端口 `/ui/?token=`（不走管理面反代）；观察台关着 → `enabled:false`、token 空；token 缺失自动签发进 `data/webui_tokens.json` |
 
-- 观察台 token：`data/webui_tokens.json` 缺失/为空时，xusi **自动签发一枚**写进
-  该文件（`secrets.token_urlsafe(32)`、label=`xusi-observe`、merge 不覆盖）；
-  内核每请求重读该文件，免重启生效。401 时补签一枚重试一次
-- events / status 要求 agent 正在运行（按 runtime 分派：systemd 单元 /
-  docker 容器 active），否则 400「agent 未在运行」；sessions 走磁盘，
+- 内核 v2.10.12 起观察台移出内核（`deploy/console/` 部署侧可选件）——xusi 不再
+  签发 observe token、不再反代 `/v1/*`，观察一律读落盘文件。
+- events / status / sessions 均读磁盘事实：agent 停机也能看，
   agent 停机也能看历史呼吸
 - 工具统计 = 前端聚合事件流（tool_exec / tool_error / tool_timeout），
   无独立端点；同样是进程内存计数，重启清零
@@ -271,7 +263,6 @@ curl 'http://SERVER:8601/api/agents/{id}/logs?limit=300' \
   并在注册表 `etc/agents.json`（600）留展示快照——`/api/agents` 是 admin 鉴权
   端点；互联本身（目录、token 轮换、断线恢复）由 xuseek 内核自管（其
   docs/interconnect.md），xusi 不参与
-- `expose=true` 意味着 agent 端口 LAN 直通，访问凭证由 agent 自己管理，谨慎开启
 
 ### 智能体专属 token（属地受限凭证）
 

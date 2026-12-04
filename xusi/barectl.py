@@ -73,8 +73,8 @@ def _run(cmd: str, timeout: float = 30) -> str:
     return r.stdout
 
 
-def spawn_agent(unit: str, source_dir: str, home: str, host: str, port: int, *,
-                version: str = "", console: bool = True) -> None:
+def spawn_agent(unit: str, source_dir: str, home: str, *,
+                version: str = "") -> None:
     """setsid supervisor 循环拉起内核（version 与 systemdctl 同：协议占位，忽略）。
 
     环境注入 UV/PIP 镜像（与 systemdctl 同源），首启 venv 装包秒级。
@@ -83,9 +83,8 @@ def spawn_agent(unit: str, source_dir: str, home: str, host: str, port: int, *,
         raise BareError(f"单元 {unit} 已在运行")
     pidf, runf, logf = _paths(unit)
     pidf.parent.mkdir(parents=True, exist_ok=True)
-    runf.write_text(json.dumps({"source_dir": source_dir, "home": home,
-                                "host": host, "port": port,
-                                "console": bool(console)}, ensure_ascii=False))
+    runf.write_text(json.dumps({"source_dir": source_dir, "home": home},
+                                ensure_ascii=False))
     url = os.environ.get("XUSI_UV_INDEX_URL", DEFAULT_UV_INDEX_URL)
     # 内核 v2.10.12 起观察台移出内核（deploy/console 部署侧可选件）——身体恒为纯守护。
     serve = "serve"
@@ -163,10 +162,7 @@ def restart(unit: str) -> None:
         raise BareError("无 spawn 参数（agent.run.json 缺失）——请 stop 后手动 start")
     params = json.loads(runf.read_text())
     stop(unit)
-    # 观察台开关随 spawn 参数重放（老参数文件无此键 = 开，行为不变）
-    spawn_agent(unit, params["source_dir"], params["home"],
-                params["host"], params["port"],
-                console=bool(params.get("console", True)))
+    spawn_agent(unit, params["source_dir"], params["home"])
 
 
 def main_stopped(unit: str) -> bool:

@@ -19,12 +19,6 @@ class CreateAgentReq(BaseModel):
     brains: list[str] = Field(min_length=1, description="大脑列表（首个为默认；故障转移只在与默认同档"
                                                    "（tier 相同）的大脑之间按此顺序循环，economy 档供智能体"
                                                    " llm_call 按档调用，不参与主循环轮换）")
-    expose: bool = Field(False, description="观察台开着时：true=监听 0.0.0.0 直接对外；默认 127.0.0.1 仅本机")
-    port: int | None = Field(None, description="指定观察台端口（缺省自动分配，自 8602 起）。"
-                                               "端口照常预留——观察台关着时不用，以后改参打开即用")
-    console: bool = Field(False, description="起内核自带的观察台（HTTP 管理页）。缺省关——观察由管理面"
-                                             "读 data/ 落盘文件承担（事件流/守护状态/会话/BOOT/邮箱）；"
-                                             "开了才有 /ui/ 与 /v1/*。创建后可改参开关（需重启）")
     budgets: dict | None = Field(None, description="预算 {max_rounds}（只认 [limits] max_rounds；"
                                                 "max_context_tokens 由内核按大脑窗口自动派生）")
     roots: list[RootEntry] | None = Field(None, max_length=8,
@@ -49,21 +43,15 @@ class CreateAgentReq(BaseModel):
 
 
 class PatchAgentReq(BaseModel):
-    """可改字段：簿记层（name/note）、进程层（expose / console 观察台开关，需重启）、
-    大脑（brains——手术式重渲染 config.toml 的 [brain] + [brains.*] 段，
-    下次呼吸生效，不重启）。
+    """可改字段：簿记层（name/note）、大脑（brains——手术式重渲染 config.toml 的
+    [brain] + [brains.*] 段，下次呼吸生效，不重启）、runtime、timezone。
 
-    port 创建后固定（agent 对外联络 = ip+port，改端口等于换地址）；mission/budgets
-    在创建后归 agent 自治——额外字段放行（extra="allow"），由 patch_agent 给出
-    友好 400。
+    mission/budgets 在创建后归 agent 自治——额外字段放行（extra="allow"），
+    由 patch_agent 给出友好 400。
     """
     model_config = ConfigDict(extra="allow")
     name: str | None = None
     note: str | None = None
-    expose: bool | None = None
-    console: bool | None = Field(None, description="内核观察台开关（改后需重启）：true=起 HTTP 管理页"
-                                                  "（用预留端口）；false=只跑守护不绑端口，观察经管理面。"
-                                                  "关闭须内核 ≥ 创建地板（serve --no-console）")
     brains: list[str] | None = Field(None, description="大脑列表（首个为默认；故障转移只在与默认同档"
                                                         "（tier 相同）的大脑之间按此顺序循环；下次呼吸生效，不重启）")
     runtime: str | None = Field(None, description="切换运行时（systemd/docker）：须先停止 agent，"
@@ -103,7 +91,6 @@ class RemoteRestoreReq(BaseModel):
     host: str = Field(min_length=1, description="目标机器（清单 name）")
     from_path: str = Field(min_length=1, description="备份 tar.gz 的控制端本机路径")
     new_id: str | None = Field(None, description="恢复后用新 id（避免冲突）")
-    port: int | None = Field(None, description="恢复后端口（默认自动分配）")
     overwrite: bool = Field(False, description="覆盖同名已存在 agent")
 
 
@@ -115,7 +102,6 @@ class RestoreReq(BaseModel):
     from_path: str | None = Field(None, description="备份 tar.gz 本机路径（CLI 用）")
     key: str | None = Field(None, description="备份 key（WebUI 用：从 LocalBackend 取，免下载）")
     new_id: str | None = Field(None, description="恢复后用新 id（避免冲突；WebUI 克隆自动生成 agent-xxxx）")
-    port: int | None = Field(None, description="恢复后端口（默认自动分配；listen host 由注册表 expose 推导）")
     overwrite: bool = Field(False, description="覆盖同名已存在 agent")
     brains: list[str] | None = Field(None, description="覆盖备份 meta.brains；克隆对话框用，"
                                                   "让用户从 xusi 大脑池显式选，而不是沿用 meta")

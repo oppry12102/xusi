@@ -977,7 +977,7 @@ def remote_patch(h: dict, agent_id: str, body: dict, *, apply_restart: bool = Fa
     """远端改参：inline python 直调 agentops.patch_agent——远端零管理机没有
     serve（PATCH 无 HTTP 通道），与本地 WebUI 同一条实现。body 走 argv 传
     JSON（shlex.quote 双层防护），键由远端 _PATCHABLE 白名单把关
-    （brains/name/note/expose/runtime），不可改字段得到同样的友好 400 文案。"""
+    （brains/name/note/runtime/timezone），不可改字段得到同样的友好 400 文案。"""
     d = h.get("dir", REMOTE_DIR)
     py = h.get("python", REMOTE_PY)
     code = ("import json,sys; from xusi import agentops; "

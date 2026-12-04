@@ -4,7 +4,7 @@
 （asyncio.to_thread + remote.py 原语）——远端零管理形态不破（无 serve、
 无端口、无监听）。全部端点 admin 鉴权；远端操作写控制端 audit。
 
-刻意不做：/v1/events 事件流反代（观察台直连，observe-token 端点供 token）；
+刻意不做：观察台相关反代/入口（内核 v2.10.12 起观察台移出内核）；
 任务队列（长操作同步等待，前端 spinner）。
 """
 from __future__ import annotations
@@ -101,7 +101,7 @@ async def api_remote_patch(agent_id: str, req: PatchAgentReq, host: str = Query(
                            _rec: dict = Depends(require_admin)) -> dict:
     """远端改参（以 brains 切换为主）：inline python 直调远端
     agentops.patch_agent——与本地 PATCH 同一条实现，门控/白名单/手术重渲染
-    全部同源。expose 变更可带 ?apply_restart=true 立即换监听参数重启。"""
+    全部同源。"""
     h = _host(host)
     changes = req.model_dump(exclude_none=True)
     if not changes:
@@ -205,19 +205,6 @@ async def api_remote_boot(agent_id: str, host: str = Query(...),
         raise HTTPException(502, "远端输出不是 JSON（远端版本过旧？先 remote upgrade）")
 
 
-@router.post("/api/remote/agents/{agent_id}/observe-token")
-async def api_remote_observe_token(agent_id: str, host: str = Query(...),
-                                   new: bool = False,
-                                   _rec: dict = Depends(require_admin)) -> dict:
-    """取观察台 token（卡片「观察台 ↗」直连用——agent 自家业务，xusi 不反代）。"""
-    h = _host(host)
-    argv = [agent_id, "--json"] + (["--new"] if new else [])
-    cp = await asyncio.to_thread(remote.remote_agent_op, h, "observe-token", argv)
-    _check(cp, "签发观察 token")
-    # 观察台 URL 由前端拼接（hosts 清单的 host + 卡片 port），这里只给 token
-    return {"token": cp.stdout.strip()}
-
-
 @router.post("/api/remote/install")
 async def api_remote_install(host: str = Query(...),
                              _rec: dict = Depends(require_admin)) -> dict:
@@ -304,8 +291,6 @@ async def api_remote_restore(req: RemoteRestoreReq,
     argv = []
     if req.new_id:
         argv += ["--new-id", req.new_id]
-    if req.port:
-        argv += ["--port", str(req.port)]
     if req.overwrite:
         argv.append("--overwrite")
     try:
@@ -470,8 +455,7 @@ async def api_remote_fs_delete(agent_id: str, host: str = Query(...), path: str 
 
 
 # 注意：泛化的 {action} 路由必须注册在全部具体路由（mail/mailbox/sessions/
-# observe-token/backup）之后——FastAPI 按注册顺序匹配，放前面会把
-# /mail、/observe-token 吞成 {action} 而 404。
+# backup 等）之后——FastAPI 按注册顺序匹配，放前面会把具体路由吞成 {action} 而 404。
 @router.post("/api/remote/agents/{agent_id}/{action}")
 async def api_remote_agent_op(agent_id: str, action: str, host: str = Query(...),
                               _rec: dict = Depends(require_admin)) -> dict:

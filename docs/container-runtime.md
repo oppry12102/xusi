@@ -8,11 +8,10 @@
 ## 前置
 
    新建另过创建地板 ≥ v2.10.1（出生供给经 config [provision] 物化 +
-   `serve --no-console`：新 agent 缺省不带内核观察台，容器不绑端口、不配
+   `serve`：新 agent 身体恒为纯守护（内核 v2.10.12 起观察台移出内核），容器不绑端口、不配
    healthcheck——就绪由 xusi 读内核落盘事实（data/serve_ready.json）判定；
    进程死由容器 `restart: unless-stopped` 拉起（容器内无 sd_notify 消费者，
-   内核不再自带看门狗）；收信口由 serve 进程内起（读 peers.json 自条目地址）；
-   要 HTTP 管理页在改参数里打开 `console`）。
+   内核不再自带看门狗）；收信口由 serve 进程内起（读 peers.json 自条目地址））。
    内存帽用容器 cgroup（OOM 是内核信号，容器 restart 是执行器）；不要用宿主
    侧 heuristic 杀进程（memwatch）——越层且无信号。
 1. 内核版本：**xuseek-v2 ≥ v2.7.80**（管理面单一内核地板——facts.db 事实账
@@ -28,7 +27,7 @@
 
 **进程生命**：容器只保进程死重启（`restart: unless-stopped`）；容器内没有
 sd_notify 消费者，「活着却不动」不由内核看门狗处理——要更强加宿主级
-healthcheck/autoheal。观察台开着时 `/v1/health` healthcheck 只是诊断。
+healthcheck/autoheal。观察台是部署侧可选件（deploy/console），不参与身体判活。
 
 ## 目录布局
 
@@ -49,7 +48,7 @@ instances/
 - **容器运行用户 = 管理面用户**（compose 的 `user:` 行，缺省取管理面进程的
   uid + 主组 gid；`[manager].docker_user` 可改）。内核模板默认 root，但 root
   写进 `/data` 的文件宿主属主是 root——管理面（普通用户）就写不了
-  facts.db / webui_tokens.json（投信与观察台 token 签发直接断）。
+  facts.db（投信/观察读账直接断）。
   钉成管理面用户后：容器内大脑的能力与 systemd 模式**完全对齐**（同 uid，
   含可改自己那份内核代码），落盘文件属主一致。显式设 `"0:0"` 即恢复
   容器内 root（大脑近似宿主 root——对应隔离讨论的 root 档，谨慎使用）。
@@ -61,8 +60,8 @@ instances/
   `/etc/sysctl.d/99-unprivileged-ports.conf`；`remote install` ⑤ 缺省铺好，
   `xusi doctor` 有对应体检项）。host 网络下容器内普通用户即可直听 80/443，
   无需任何 capability 或转发规则。
-- **spawn 每次重渲染**：路径/端口/镜像 tag 恒与注册表一致（expose 切换后
-  `--host` 变化自然生效）；不要手改——手改的内容下次 spawn 就被覆盖。
+- **spawn 每次重渲染**：路径/镜像 tag 恒与注册表一致；不要手改——手改的内容
+  下次 spawn 就被覆盖。
 - **镜像 fleet 共享**：`xuseek:<version>`（与实例内容解耦——跑的是实例目录
   自己的 launcher/源码，镜像只是 python/系统工具 + 主依赖）。
   同版本 N 个实例只构建一次，第二个起免构建；升级内核**不重建镜像**。容器是

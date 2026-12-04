@@ -3,13 +3,13 @@
 设计要点：
   1. 快照窗口内 SIGSTOP/SIGCONT 冻结进程保证文件系统层一致（jsonl 均为追加型
      文件，一致性要求低）。**一致性降级说明**：xusi 与 agent 只剩邮箱通道后，
-     已无从得知 daemon 何时休眠（/v1/status 已取消）——运行中备份一律冻结快照，
+     观察台已移出内核（无 HTTP 状态面）——运行中备份一律冻结快照，
      不再挑睡眠窗。
   2. 备份包 = meta.json + config.toml + data/ + workspace/。
      排除：.venv/（重建）、xuseek/（重建）、__pycache__/*.pyc（缓存）、
      webui_tokens.json（agent 自己的凭证文件，恢复后由 agent 自行重建）。
   3. backend 解耦：LocalBackend 是当前实现，第三方可 drop-in 实现 S3Backend 等。
-  4. 跨主机：备份包自描述（meta 含 source_version / port / brains 等），
+  4. 跨主机：备份包自描述（meta 含 source_version / brains 等），
      在另一台装了 xuseek versions 的机器上 `xusi restore` 即可起。
   5. 恢复流程：解压 → 从 versions 重建私有 xuseek 副本 → 写注册表 → 启动
      （.venv 由 xuseek.sh 首次启动自建，无需打包）。
@@ -31,7 +31,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Protocol
 
-from . import __version__, agentops, brains, dockerctl, ports, registry, versions
+from . import __version__, agentops, brains, dockerctl, registry, versions
 from .config import get_config
 
 # tar 内排除的路径/后缀（运行时产物或凭证）。.venv = 实例环境的持久化缓存
@@ -194,7 +194,6 @@ def _build_meta(agent_id: str, agent: dict, reason: str,
         "budgets": dict(agent.get("budgets") or {}),
         "roots": list(agent.get("roots") or []),
         "source_version": agent.get("source_version", ""),
-        "expose": bool(agent.get("expose", False)),
         "runtime": agent.get("runtime") or "systemd",
         "note": agent.get("note", ""),
         "created_at": agent.get("created_at", ""),
@@ -354,7 +353,6 @@ def _rewrite_instance_id(config_path: Path, new_id: str) -> None:
 
 
 def restore(backup_path: Path, *, new_id: str | None = None,
-            port: int | None = None,
             overwrite: bool = False,
             brains: list[str] | None = None,
             note: str | None = None,
@@ -362,8 +360,7 @@ def restore(backup_path: Path, *, new_id: str | None = None,
     """从本地路径（或 backend 拉的本地路径）恢复 agent 到 instances/。
 
     流程：解压 → versions 重建 xuseek → 写注册表 → 启动（agentops 同一条
-    拉起路径，listen host 由注册表 expose 推导——旧 host 参数已删：它只会
-    让 expose=true 的恢复「注册表说外网、实际绑 127.0.0.1」地撒谎）。
+    拉起路径；内核 v2.10.12 起无观察台/端口概念）。
     new_id 冲突时：overwrite=True 强覆盖（先停旧），否则报错。
     brains / note 若非 None，覆盖备份 meta 里的同名字段（克隆对话框用：大脑不是
     备份项目，备注自动写"从备份克隆于 …"）。
@@ -401,8 +398,6 @@ def restore(backup_path: Path, *, new_id: str | None = None,
         raise BackupError(
             f"agent {agent_id} 已存在。用 --overwrite 覆盖（先停旧再恢复）"
             f"或 --new-id 改名。")
-    # --overwrite 时沿用旧端口（原地复活语义；用户显式 --port 可覆盖）
-    preserved_port: int | None = existing.get("port") if existing else None
     if existing and overwrite:
         try:
             agentops.delete(agent_id)  # 内部已 stop + 移 .trash
@@ -462,26 +457,12 @@ def restore(backup_path: Path, *, new_id: str | None = None,
             shutil.rmtree(home, ignore_errors=True)
             raise BackupError(f"恢复失败：{e}") from None
 
-    # 4. 写注册表（端口优先级：用户显式 > overwrite 沿用旧端口 > 自动分配）。
-    # 「分配 → 落盘」与 create/patch 互斥（ports.ALLOC_LOCK 进程内 + registry
-    # 跨进程 flock，防 TOCTOU 撞端口——CLI 与 serve 并发时进程内锁管不住）。
+    # 4. 写注册表（跨进程 flock 与 create/patch 互斥）。
     # 大脑校验与 create/patch 共用 brains.validate_selection（原先这里手抄了
     # 一份等价检查，会漂移）。不重渲染 config——config.toml 已从包里拷来含
     # 正确 key，重渲染会覆盖恢复的一致性。
     now = registry.now_iso()
-    with ports.ALLOC_LOCK, registry.file_lock():
-        if port is not None:
-            # 用户传的优先，但与 create 同一把尺：in_range + 三重检验——否则
-            # 注册表会落一个撞车/越界端口，到 wait_health 验收超时才暴露
-            try:
-                ports.allocate(port)
-            except ValueError as e:
-                shutil.rmtree(home, ignore_errors=True)
-                raise BackupError(f"端口 {port} 不可用：{e}") from None
-        elif preserved_port is not None and ports.port_free(preserved_port):
-            port = preserved_port
-        else:
-            port = ports.allocate(None)
+    with registry.file_lock():
         rec = {
             "id": agent_id,
             "name": meta.get("agent_name", agent_id),
@@ -489,8 +470,6 @@ def restore(backup_path: Path, *, new_id: str | None = None,
             "brains": brains if isinstance(brains, list) and brains else meta.get("brains", []),
             "budgets": meta.get("budgets") or {},
             "roots": list(meta.get("roots") or []),
-            "expose": bool(meta.get("expose", False)),
-            "port": port,
             "desired_state": "running",
             "note": note if isinstance(note, str) else meta.get("note", ""),
             "source_version": meta.get("source_version", ""),
@@ -506,8 +485,8 @@ def restore(backup_path: Path, *, new_id: str | None = None,
             raise BackupError(f"大脑池校验失败：{e}") from None
         registry.add_agent(rec)
 
-    # 5. 拉起 + 端口验收（与 create 同一条路径：源码副本 / listen host 都按
-    # 注册表推导——不再自带一份 systemdctl.spawn_agent 绕开 agentops）。
+    # 5. 拉起（与 create 同一条路径：源码副本按注册表推导——不再自带一份
+    # systemdctl.spawn_agent 绕开 agentops）。
     # agent 侧凭证不再由 xusi 签发：其凭证文件不进备份包，恢复后由 agent 自行重建。
     try:
         agentops.spawn_and_verify(rec)
@@ -527,9 +506,9 @@ def restore(backup_path: Path, *, new_id: str | None = None,
         shutil.rmtree(home, ignore_errors=True)
         raise BackupError(f"spawn 失败：{e}") from e
 
-    agentops.audit("backup.restore", agent=agent_id, port=port,
+    agentops.audit("backup.restore", agent=agent_id,
                    source=meta.get("agent_id"), overwrite=overwrite, runtime=rt)
-    return {"id": agent_id, "port": port, "home": str(home),
+    return {"id": agent_id, "home": str(home),
             "restored_from": meta.get("snapshot_at")}
 
 

@@ -91,14 +91,6 @@ def api_versions(_rec: dict = Depends(require_admin)) -> dict:
             "versions": versions.list_versions()}
 
 
-@router.get("/api/ports/available")
-def api_ports(count: int = 10, _rec: dict = Depends(require_admin)) -> dict:
-    return {"range": [get_config().port_lo, get_config().port_hi],
-            "ports": ports.available_ports(max(1, min(count, 50)))}
-
-
-# ── 静态：WebUI 与文档 ───────────────────────────────────────────────
-
 @router.get("/")
 def index() -> FileResponse:
     """WebUI 入口：单文件 SPA，inline JS + inline CSS。

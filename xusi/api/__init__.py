@@ -6,9 +6,9 @@
 
 与 agent 的唯一写接口是管理邮箱（内核 v2.7.79 起信箱即事实账：投信 =
 向 data/facts.db 追加 mail 行，收信 = 读同账本 outbox 行）；
-观察收窄为只读两条 HTTP GET
-（/v1/events、/v1/status，详情页事件流/工具统计/会话 banner；观察 token
-缺失时自动签发一枚写 data/webui_tokens.json）。本应用不反代、不调 xuseek CLI。
+观察一律读 agent 的落盘文件（data/events.jsonl、事实账、会话存档）——内核
+v2.10.12 起观察台移出内核，本应用不反代 agent HTTP、不签发观察 token、
+不调 xuseek CLI。
 互联是 xuseek 内核自家业务（根智能体 + [[roots]] 出生交割，
 见内核 docs/interconnect.md）——xusi 彻底本地化，不参与。
 

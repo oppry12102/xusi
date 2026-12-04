@@ -159,6 +159,3 @@ def remove_agent(agent_id: str) -> bool:
     return True
 
 
-def used_ports() -> dict[int, str]:
-    """注册表里已被占用的端口 → agent_id（分配时避开）。"""
-    return {int(a["port"]): a["id"] for a in list_agents() if a.get("port")}

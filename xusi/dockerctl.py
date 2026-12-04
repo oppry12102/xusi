@@ -151,15 +151,15 @@ def _image_tag(version: str) -> str:
     return f"xuseek:{ver}"
 
 
-def _render_compose(unit: str, source_dir: Path, home: Path, host: str,
-                    port: int, version: str, console: bool = True) -> str:
+def _render_compose(unit: str, source_dir: Path, home: Path,
+                    version: str) -> str:
     """渲染 compose.yaml（全绝对路径字面量、无 ${} 插值——文件自足可审计）。
 
     与内核 compose.example.yaml 的差异：build context 指实例私有副本
     xuseek、镜像 tag 含版本、logging 补 json-file 轮转（docker 默认无上限，
     长跑 agent 会写穿磁盘）、**user 钉为管理面用户**（cfg.docker_user）——
     内核模板默认 root，但 root 写进 /data 的文件宿主属主是 root，管理面
-    （普通用户）就写不了 facts.db / webui_tokens.json（投信与观察台
+    （普通用户）就写不了 facts.db（投信与观察
     token 签发会 PermissionError）。钉成管理面用户后容器内大脑的能力与
     systemd 模式完全对齐（同 uid），落盘文件属主一致，管理面读写照常。
     低端口直听（80/443）不靠 cap_add——Linux 语义上 --cap-add 只扩大
@@ -188,10 +188,9 @@ def _render_compose(unit: str, source_dir: Path, home: Path, host: str,
         pip_arg = f"        PIP_INDEX: {_yq(pip_index)}\n"
     # 进程死由 compose restart 拉起；容器内没有 sd_notify 消费者，内核不再
     # 自建停滞看门狗。收信口由 serve 进程内起（读 peers.json 自条目 address）。
-    # 观察台开关（2026-12-04）：内核 v2.10.12 起观察台已移出内核（deploy/console/
-    # 部署侧可选件）——身体恒为纯守护，不绑观察台端口、不带任何 console 旗标。
-    # console 形参保留只为注册表兼容（不再影响渲染）。就绪由 agentops._wait_ready
-    # 读内核落盘事实（serve_ready）判定，故不配 healthcheck；进程死由 restart 拉起。
+    # 内核 v2.10.12 起观察台已移出内核（deploy/console 部署侧可选件）——身体恒为
+    # 纯守护，不绑观察台端口。就绪由 agentops._wait_ready 读内核落盘事实
+    # （serve_ready）判定，故不配 healthcheck；进程死由 restart 拉起。
     command = '["serve"]'
     healthcheck = ""
     # 容器入口 = 实例自己的 launcher（内核不做布局嗅探；legacy xuseek-v2 同式）。
@@ -282,16 +281,16 @@ def _err_kind(e: Exception) -> str:
     return "unknown"
 
 
-def spawn_agent(unit: str, source_dir: str, home: str, host: str, port: int, *,
-                version: str = "", console: bool = True) -> None:
+def spawn_agent(unit: str, source_dir: str, home: str, *,
+                version: str = "") -> None:
     """渲染 compose → （镜像缺失才）构建 → 拉起容器（host 网络）。
 
-    console=False：内核守护不带观察台（serve --no-console，内核 ≥ v2.9.116）——
-    观察由管理面读 data/ 落盘文件承担；容器不绑任何端口。
+    内核 v2.10.12 起观察台移出内核（deploy/console 部署侧可选件）——身体恒为
+    纯守护，容器不绑任何观察台端口；观察由管理面读 data/ 落盘文件承担。
 
     构建参数（PIP_INDEX/APT_MIRROR/XUSEEK_EXTRAS）直接渲染进 compose 文件，
     不走 CLI 传参——文件自足可审计。构建在 compose up 之前同步完成，不挤占
-    wait_health 的 rt 感知验收窗（docker 档 360s，首启自建 venv 也在窗内）。
+    startup 验收窗（docker 档 360s，首启自建 venv 也在窗内）。
     """
     ok, hint = docker_available()
     if not ok:
@@ -315,12 +314,12 @@ def spawn_agent(unit: str, source_dir: str, home: str, host: str, port: int, *,
             pass
 
     # 每次重渲染（原子：tmp + os.replace + 600，与 registry._save 同手法）——
-    # expose 切换后 --host 变化、端口/镜像 tag 恒与注册表一致
+    # 镜像 tag 恒与注册表一致
     cf = compose_file_for(unit)
     cf.parent.mkdir(parents=True, exist_ok=True)
     tmp = cf.with_suffix(".yaml.tmp")
-    tmp.write_text(_render_compose(unit, src, Path(home), host, port, version,
-                                   console=console), encoding="utf-8")
+    tmp.write_text(_render_compose(unit, src, Path(home), version),
+                   encoding="utf-8")
     tmp.chmod(0o600)
     os.replace(tmp, cf)
 

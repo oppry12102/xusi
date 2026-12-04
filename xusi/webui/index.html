@@ -337,17 +337,6 @@
           已预填缺省根（etc/xusi.toml 的 [[default_roots]]）；删光所有行 = 不接根。起号前会先到根目录查重。
         </div>
       </div>
-      <div style="display:flex;gap:12px">
-        <div style="width:160px"><label>观察台端口</label>
-          <select id="f-port"><option value="">自动分配</option></select></div>
-        <div style="flex:1;display:flex;align-items:end"><div class="switch">
-          <input id="f-console" type="checkbox"><label for="f-console" style="margin:0"
-            title="内核自带的 HTTP 管理页（/ui/ 与 /v1/*）。缺省关：事件流、守护状态、会话、BOOT、邮箱都由管理面读 agent 的落盘文件呈现">内核观察台</label>
-        </div></div>
-        <div style="flex:1;display:flex;align-items:end"><div class="switch">
-          <input id="f-expose" type="checkbox"><label for="f-expose" style="margin:0" title="仅观察台开着时有意义">暴露外网（监听 0.0.0.0）</label>
-        </div></div>
-      </div>
       <div><label>备注（可选）</label><input id="f-note" type="text"></div>
       <div><label>时区（可选；缺省 = 目标机系统时区，创建后可改）</label>
         <select id="f-timezone"><option value="">缺省（目标机系统时区）</option></select></div>
@@ -396,7 +385,6 @@
   <div class="dh"><span class="nm" id="d-nm"></span><span class="aid mono" id="d-id" style="color:var(--sub);font-size:12px"></span>
     <button id="d-refresh" onclick="loadDetail()" style="margin-left:auto" title="手动刷新">⟳</button>
     <button id="d-edit" onclick="openEdit(cur)" hidden>✎ 改参</button>
-    <a id="d-ui" href="#" target="_blank" style="font-size:12.5px;text-decoration:none;color:var(--acc)">观测台 ↗</a>
     <button onclick="closeDetail()" title="关闭并恢复看板 15s 自动刷新">✕</button></div>
   <div id="tabs"></div>
   <div id="pane"></div>
@@ -431,17 +419,6 @@
     </div>
 
     <div id="e-tab-opt" hidden>
-      <div style="display:flex;gap:12px">
-        <div style="flex:1"><label>观察台端口（创建后固定；观察台关着时预留不用）</label>
-          <input id="e-port" type="text" disabled></div>
-        <div style="flex:1;display:flex;align-items:end"><div class="switch">
-          <input id="e-console" type="checkbox"><label for="e-console" style="margin:0"
-            title="开 = 起内核的 HTTP 管理页（用上面的端口）；关 = 只跑守护不绑端口，观察由管理面读落盘文件呈现。改后需重启">内核观察台（改后需重启）</label>
-        </div></div>
-        <div style="flex:1;display:flex;align-items:end"><div class="switch">
-          <input id="e-expose" type="checkbox"><label for="e-expose" style="margin:0" title="仅观察台开着时有意义">暴露外网（改后需重启）</label>
-        </div></div>
-      </div>
       <div><label>运行时</label>
         <select id="e-runtime" disabled>
           <option value="systemd">系统进程（systemd）</option>
@@ -1004,7 +981,7 @@ function renderCards(list) {
   const btnStop = $("#btn-stopped");
   btnStop.hidden = !nStopped;
   btnStop.textContent = (showStopped ? "隐藏已停止" : "显示已停止") + ` (${nStopped})`;
-  $("#summary").textContent = `共 ${list.length} 个 · 运行 ${nRun} · 容器 ${nDoc} · 暴露外网 ${list.filter(a => a.expose).length}` +
+  $("#summary").textContent = `共 ${list.length} 个 · 运行 ${nRun} · 容器 ${nDoc}` +
     (nStopped ? ` · 停止 ${nStopped}${showStopped ? "" : "（已隐藏）"}` : "");
   if (!list.length) { el.innerHTML = `<div class="hint" style="grid-column:1/-1">还没有 agent —— 点右上角「新建 agent」创建第一个。</div>`; return; }
   const visible = showStopped ? list : list.filter(a => !isStopped(a));
@@ -1045,12 +1022,8 @@ function renderCards(list) {
     return `<div class="card">
       <div class="top"><span class="nm">${esc(a.name)}</span>${stateBadge(a)}${rtBadge(a)}
         <span class="aid" style="margin-left:auto">${a.id}</span></div>
-      ${a.expose ? `<div class="src"><span class="src-exp" title="监听 0.0.0.0 直接对外">外网直连</span></div>` : ""}
       <div class="mission">${esc(a.mission)}</div>
       <div class="row">
-        ${a.console === false
-          ? `<span class="chip" title="内核观察台关：不绑端口，观察经管理面（改参数可打开）">观察台关 · 端口 ${a.port} 预留</span>`
-          : `<span class="chip mono">${esc(a.listen_host || "127.0.0.1")}:${a.port}</span>`}
         ${(a.brains || []).map((b, i) => i === 0
           ? `<b class="chip bcur" title="默认大脑">${esc(b)}</b>`
           : (me?.role === "admin"
@@ -1275,7 +1248,7 @@ async function openNew() {
   if (!tok) { alert("请先认证"); return; }
   if (me?.role !== "admin") { alert("创建 agent 需要 admin token"); return; }
   $("#f-err").textContent = ""; $("#f-mission").value = ""; $("#f-name").value = "";
-  $("#f-note").value = ""; $("#f-expose").checked = false; $("#f-console").checked = false;
+  $("#f-note").value = "";
   $("#f-runtime").value = "systemd";
   $("#f-roots").innerHTML = "";
   switchCreateTab("main");
@@ -1284,7 +1257,7 @@ async function openNew() {
   $("#f-scope-hint").textContent = scope === "local"
     ? "目标：本机" : `目标：远端 ${scope}`;
   try {
-    const [bs, ps, vs] = await Promise.all([api("/api/brains"), api("/api/ports/available?count=12"), api("/api/versions"), _ensureTzZones()]);
+    const [bs, vs] = await Promise.all([api("/api/brains"), api("/api/versions"), _ensureTzZones()]);
     // 缺省根智能体预填（可删改）；取不到不阻塞其它字段
     const dr = await api("/api/default-roots").catch(() => ({roots: []}));
     (dr.roots || []).forEach(r => addRootRow(r.address, r.token));
@@ -1298,8 +1271,6 @@ async function openNew() {
         vers.slice(1).map(v =>
           `<option value="${esc(v.version)}">${esc(v.version)}（${(v.size_bytes / 1048576).toFixed(1)} MB）</option>`).join("")
       : `<option value="">（版本仓库为空——请管理员投放 zip 后再建 agent）</option>`;
-    $("#f-port").innerHTML = `<option value="">自动分配</option>` +
-      ps.ports.map(p => `<option value="${p}">${p}</option>`).join("");
     $("#f-timezone").innerHTML = `<option value="">缺省（目标机系统时区${scope === "local" && _tzDefault ? "：" + esc(_tzDefault) : ""}）</option>` +
       _tzZones.map(z => `<option value="${esc(z)}">${esc(z)}</option>`).join("");
     // 缺省运行时预选（[manager].default_runtime；非法值由后端同样兜底 systemd）
@@ -1320,10 +1291,8 @@ async function createBlank() {
   let roots;
   try { roots = collectRoots(); } catch (e) { return; }
   const body = { name: $("#f-name").value.trim(), mission, brains,
-    expose: $("#f-expose").checked, console: $("#f-console").checked,
     note: $("#f-note").value.trim() };
   body.roots = roots;   // 恒带：表单已预填缺省根；删光 = 显式不接根
-  const p = $("#f-port").value; if (p) body.port = parseInt(p, 10);
   const sv = $("#f-version").value; if (sv) body.source_version = sv;
   // 显式选择必须原样上送（systemd 也发）——省略字段时后端回落
   // [manager].default_runtime（本机现配 docker），选「系统」会静默建成容器
@@ -1395,7 +1364,7 @@ async function openRestore(id) {
     alert("agent 必须在停止态才能回滚");
     return;
   }
-  $("#rs-id").textContent = `${a.name} (${id}) · 当前端口 ${a.port}`;
+  $("#rs-id").textContent = `${a.name} (${id})`;
   $("#rs-err").textContent = "";
   $("#rs-list").innerHTML = `<p class="hint" style="color:var(--sub)">（加载中…）</p>`;
   dlgRestore.showModal();
@@ -1442,7 +1411,7 @@ $("#btn-restore-go").onclick = async () => {
     const r = await api(`/api/restore`, {method: "POST", body: JSON.stringify({
       key, overwrite: true})});
     dlgRestore.close();
-    alert(`已原地回滚\n  id   : ${r.id}（端口 ${r.port}）\n  home : ${r.home}\n  来自 : ${r.restored_from}`);
+    alert(`已原地回滚\n  id   : ${r.id}\n  home : ${r.home}\n  来自 : ${r.restored_from}`);
     refresh();
     openDetail(r.id);
   } catch (e) { $("#rs-err").textContent = e.message; }
@@ -1452,7 +1421,7 @@ $("#btn-restore-go").onclick = async () => {
 /* ── 详情抽屉 ─────────────────────────────────────── */
 const TABS = ["状态", "事件", "会话", "管理员", "同伴", "工具", "Boot", "文件", "日志"];
 // 远端详情：事件（ssh 观察通道一次性快照）、Boot（磁盘文件）与文件（ssh
-// 中转 upload/workspace）可看；工具统计/日志暂不提供——「观测台 ↗」直连看全貌
+// 中转 upload/workspace）可看；工具统计/日志暂不提供
 const REMOTE_TABS = ["状态", "事件", "管理员", "同伴", "会话", "Boot", "文件"];
 async function openDetail(id) {
   cur = id; curTab = "状态";
@@ -1465,47 +1434,6 @@ async function openDetail(id) {
   $("#d-id").textContent = isR ? `${scope} / ${id}` : id;
   $("#tabs").innerHTML = (isR ? REMOTE_TABS : TABS)
     .map(t => `<button data-t="${t}" onclick="switchTab('${t}')">${t}</button>`).join("");
-  // 观测台直连链接（浏览器直连 agent 端口，不走管理面反代；token 缺失自动签发）
-  const ui = $("#d-ui");
-  ui.style.display = "";
-  ui.style.pointerEvents = "";
-  ui.style.opacity = "";
-  try {
-    if (isR && a?.console === false) {
-      ui.href = "javascript:void(0)";
-      ui.title = "远端 agent 的内核观察台未启用（缺省关——观察经管理面）。要打开：改参数里勾「内核观察台」并重启";
-      ui.style.pointerEvents = "none"; ui.style.opacity = ".45";
-    } else if (isR) {
-      const r = await api(`/api/remote/agents/${id}/observe-token?host=${encodeURIComponent(scope)}`,
-                          {method: "POST"});
-      if (id !== cur) return;
-      const hrec = scopeHosts.find(h => h.name === scope);
-      const a = agentsCache.find(x => x.id === id);
-      const rHost = hrec?.host || "";
-      ui.href = `http://${rHost}:${a?.port}/ui/?token=${encodeURIComponent(r.token)}`;
-      ui.title = rHost
-        ? `打开 agent 观测台（直连远端 ${rHost}:${a?.port}——浏览器需可达该机器）`
-        : "打开 agent 观测台（直连远端 agent 端口）";
-    } else {
-      const u = await api(`/api/agents/${id}/ui-url`);
-      if (id !== cur) return;
-      if (u.enabled === false) {
-        ui.href = "javascript:void(0)";
-        ui.title = "内核观察台未启用（缺省关——观察经管理面）。要打开：改参数里勾「内核观察台」并重启";
-        ui.style.pointerEvents = "none"; ui.style.opacity = ".45";
-        clearInterval(pollTimer); pollTimer = null; loadDetail(); return;
-      }
-      const host = location.hostname || "127.0.0.1";
-      ui.href = `http://${host}:${u.port}/ui/?token=${encodeURIComponent(u.token)}`;
-      ui.title = u.active
-        ? (u.expose ? "打开 agent 观测台（直连 agent 端口）"
-                    : "打开 agent 观测台（直连；agent 仅监听本机——远程浏览器需 SSH 隧道）")
-        : "agent 未运行——启动后可打开观测台";
-      if (!u.active) { ui.style.pointerEvents = "none"; ui.style.opacity = ".45"; }
-    }
-  } catch (e) {
-    ui.style.display = "none";   // 取不到入口就不露链接
-  }
   clearInterval(pollTimer); pollTimer = null;
   loadDetail();
 }
@@ -1573,15 +1501,12 @@ async function loadDetailSingle(forceTab) {
           <b>运行时</b><span>${(s.runtime || "systemd") === "docker" ? "Docker 容器（host 网络）" : "systemd 单元（系统进程）"}</span>
           <b>进程单元</b><span>${s.process?.active}/${esc(s.process?.sub || "")} · 自动重启 ${s.process?.auto_restarts ?? 0} · 在线 ${fmtDur(s.process?.active_since)}</span>
           <b>呼吸</b><span>${daemonRowHtml(s)}</span>
-          <b>观察台</b><span>${s.console === false
-            ? `关（端口 ${s.port} 预留不用；事件流/守护状态由管理面读落盘文件）`
-            : `开 <span class="mono">${esc(s.listen_host)}:${s.port}${s.expose ? "（外网直连）" : "（仅本机）"}</span>`}</span>
           <b>大脑</b><span>${(s.brains || []).map(esc).join(" → ")}</span>
           <b>源码</b><span>xuseek ${esc(s.source_version)}（实例私有副本）</span>
           <b>使命</b><span>${esc(s.mission)}</span>
           ${s.note ? `<b>备注</b><span>${esc(s.note)}</span>` : ""}
           ${rootsRow}
-          <b>观察</b><span style="color:var(--sub)">远端观察：事件（ssh 一次性快照）与 Boot（磁盘文件）可用；工具统计/日志暂不提供——「观测台 ↗」直连看全貌。</span>
+          <b>观察</b><span style="color:var(--sub)">远端观察：事件（ssh 一次性快照）与 Boot（磁盘文件）可用；工具统计/日志暂不提供。</span>
         </div>`
       );
         return;
@@ -1602,9 +1527,6 @@ async function loadDetailSingle(forceTab) {
           <b>运行时</b><span>${(s.runtime || "systemd") === "docker" ? "Docker 容器（host 网络）" : "systemd 单元（系统进程）"}</span>
           <b>${(s.runtime || "systemd") === "docker" ? "容器" : "进程单元"}</b><span>${s.process?.active}/${esc(s.process?.sub || "")} · 自动重启 ${s.process?.auto_restarts ?? 0} · 在线 ${fmtDur(s.process?.active_since)}</span>
           <b>呼吸</b><span>${daemonRowHtml(s)}</span>
-          <b>观察台</b><span>${s.console === false
-            ? `关（端口 ${s.port} 预留不用；事件流/守护状态由管理面读落盘文件）`
-            : `开 <span class="mono">${esc(s.listen_host)}:${s.port}${s.expose ? "（外网直连）" : "（仅本机）"}</span>`}</span>
           <b>大脑</b><span>${(s.brains || []).map(esc).join(" → ")}</span>
           <b>源码</b><span>xuseek ${esc(s.source_version)}（实例私有副本）</span>
           <b>使命</b><span>${esc(s.mission)}</span>
@@ -1903,8 +1825,6 @@ async function openEdit(id) {
     $("#e-note").value = s.note || "";
     $("#e-at-state").textContent = atStateText(s);
     $("#e-at-out").hidden = true; $("#e-at-tok").value = "";
-    $("#e-expose").checked = !!s.expose;
-    $("#e-console").checked = !!s.console;
     $("#e-runtime").value = s.runtime || "systemd";
     // running 时禁用 runtime 切换：后端要求停止态（运行中提交会 400）——
     // 与其「能选不能改」，不如灰显 + hint 说明；停止后恢复可编辑
@@ -1913,7 +1833,6 @@ async function openEdit(id) {
     $rt.disabled = rtActive;
     $rt.title = rtActive ? "当前正在运行：切换须先「停止」（停止 → 改参 → 启动）"
                          : "切换须先「停止」：停止 → 改参 → 启动（切换后不自动启动）";
-    $("#e-port").value = s.port;   // 创建后固定，只读展示（对外联络 = ip+port）
     // 时区：注册表有 timezone 键（新创建）则预选；老实例无键 → 空档「跟随管理面默认」
     await _ensureTzZones();
     const curTz = s.timezone || "";
@@ -1984,7 +1903,6 @@ async function saveEdit() {
   const id = cur;
   const body = {
     name: $("#e-name").value.trim() || editCur.name,
-    expose: $("#e-expose").checked,
     note: $("#e-note").value.trim(),
   };
   if (editBrainsOk) {
@@ -1995,21 +1913,13 @@ async function saveEdit() {
     if (!brains.length) { $("#e-err").textContent = "至少勾选一家大脑"; return; }
     if (JSON.stringify(brains) !== JSON.stringify(editCur.brains || [])) body.brains = brains;
   }
-  if ($("#e-console").checked !== !!editCur.console) body.console = $("#e-console").checked;
   const rt = $("#e-runtime").value;
   if (rt !== (editCur.runtime || "systemd")) body.runtime = rt;
   const newTz = $("#e-timezone").value;   // 空档 = 跟随管理面默认/未设置——不提交
   if (newTz && newTz !== (editCur.timezone || "")) body.timezone = newTz;
   // runtime 切换不参与 needRestart 逻辑：后端要求停止态（运行中给 400 提示），
   // 切换成功后用户手动「▶ 启动」
-  const needRestart = body.expose !== !!editCur.expose || ("console" in body);
-  let applyRestart = false;
-  if (needRestart) {
-    applyRestart = confirm(("console" in body ? "观察台开关" : "暴露开关") +
-      "变了：改的是进程启动参数，需要重启进程。\n\n" +
-      "「确定」= 保存并立即重启（优雅停 → 新参数拉起 → 端口验收）；" +
-      "「取消」= 仅保存，稍后用卡片上的「⟳ 重启」生效。");
-  }
+  const applyRestart = false;
   $("#btn-edit-save").disabled = true; $("#e-err").textContent = "";
   try {
     const path = scope === "local"

@@ -71,7 +71,6 @@ python3 -m xusi remote stop --on VM-0-8-ubuntu agent-xxxx
 python3 -m xusi remote delete --on VM-0-8-ubuntu agent-xxxx
 python3 -m xusi remote mail --on VM-0-8-ubuntu agent-xxxx "注意休息"
 python3 -m xusi remote mailbox --on VM-0-8-ubuntu agent-xxxx
-python3 -m xusi remote observe-token --on VM-0-8-ubuntu agent-xxxx  # 观察台 token
 python3 -m xusi remote doctor               # 全队自检（--on 单机）
 ```
 
@@ -183,8 +182,8 @@ python = ".venv/bin/python"         # adopt 自动回写（venv 存在时）
 
 ## 7. 已知边界
 
-- **观察闭环**：CLI-only 机器没有 serve 的 observe token 自动签发——用
-  `remote observe-token` 手动签发（写 data/webui_tokens.json，内核每请求重读）。
+- **观察面**：远端观察一律读远端落盘文件（事件/CBOOT/会话）或 ssh 一次性快照；
+  内核 v2.10.12 起观察台移出内核，xusi 不再签发/转发观察 token。
 - **agent 变更随呼吸生效**：remote 的 CRUD 与 WebUI/API 是同一套 agentops 实现，
   语义完全一致（创建渲染一次出生 config，此后归 agent 自治）。
 - **控制端是单点**：控制端 repo 丢 = 管理能力停（agent 本身不受影响，单元照跑）。

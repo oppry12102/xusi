@@ -35,8 +35,8 @@ def _run(cmd: list[str], timeout: float = 30) -> str:
     return r.stdout
 
 
-def spawn_agent(unit: str, source_dir: str, home: str, host: str, port: int, *,
-                version: str = "", console: bool = True) -> None:
+def spawn_agent(unit: str, source_dir: str, home: str, *,
+                version: str = "") -> None:
     """以瞬态单元拉起一个 agent（Restart=always → 崩溃自动重启）。
 
     version：Runtime 协议对齐项（dockerctl 用它拼镜像 tag）；systemd 用来判
@@ -69,8 +69,7 @@ def spawn_agent(unit: str, source_dir: str, home: str, host: str, port: int, *,
     if url:
         cmd += ["--setenv", f"UV_INDEX_URL={url}", "--setenv", f"PIP_INDEX_URL={url}"]
     cmd += [f"{source_dir}/xuseek.sh", "--home", home]
-    # 内核 v2.10.12 起观察台移出内核（deploy/console 部署侧可选件）——身体恒为纯守护；
-    # console 形参仅注册表兼容，不再影响命令。
+    # 内核 v2.10.12 起观察台移出内核（deploy/console 部署侧可选件）——身体恒为纯守护。
     cmd += ["serve"]
     _run(cmd)
     stall_timer_remove(unit)   # 清旧版内核遗留的呼吸看门狗 timer（幂等）

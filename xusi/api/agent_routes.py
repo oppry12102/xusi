@@ -6,7 +6,7 @@
 - 邮箱（唯一的写通道）：POST mail 投信 / GET mailbox 收信
 - 日志：GET logs（journalctl，进程宿主职责）
 - 观察（只读）：GET events / status（窄通道，详情页用）；会话：GET sessions（磁盘）；
-  Boot 自述：GET boot（workspace/BOOT.md，磁盘）；观测台直连：GET ui-url
+  Boot 自述：GET boot（workspace/BOOT.md，磁盘）
 
 单 xusi：所有 agent 都在本机 registry。管理动作（PATCH / DELETE）走
 `require_admin_agent`；属地读写（5 lifecycle / mail / 观察 / fs）走
@@ -40,12 +40,12 @@ async def api_agents_list(rec: dict = Depends(require_auth)) -> list[dict]:
 @router.post("/api/agents", status_code=201)
 def api_agents_create(req: CreateAgentReq, _rec: dict = Depends(require_admin)) -> dict:
     return agentops.create_agent(
-        req.name, req.mission, req.brains, expose=req.expose, port=req.port,
+        req.name, req.mission, req.brains,
         budgets=req.budgets, note=req.note, source_version=req.source_version,
         # roots 不给（None）= 缺省根（引路星）；显式 [] = 不接根
         roots=([r.model_dump() for r in req.roots] if req.roots is not None else None),
         extra_config=req.extra_config, runtime=req.runtime or "",
-        timezone=req.timezone, console=req.console)
+        timezone=req.timezone)
 
 
 @router.get("/api/agents/{agent_id}")
@@ -59,8 +59,7 @@ async def api_agent_get(pair: tuple = Depends(require_agent)) -> JSONResponse:
 @router.patch("/api/agents/{agent_id}")
 async def api_agent_patch(req: PatchAgentReq, apply_restart: bool = False,
                           pair: tuple = Depends(require_admin_agent)) -> JSONResponse:
-    """改 agent 字段（簿记 + 进程层）。apply_restart=1 对 expose / console（观察台
-    开关）立即重启生效（port 创建后固定，PATCH 它返回 400）。"""
+    """改 agent 字段（簿记/大脑/时区/运行时）。apply_restart=1 时立即重启生效。"""
     changes = {k: v for k, v in req.model_dump().items() if v is not None}
     if not changes:
         raise HTTPException(400, "请求体里没有任何要修改的字段")
@@ -138,8 +137,8 @@ async def api_agent_logs(limit: int = 200, pair: tuple = Depends(require_agent))
 
 @router.get("/api/agents/{agent_id}/events")
 async def api_agent_events(limit: int = 80, pair: tuple = Depends(require_agent)) -> JSONResponse:
-    """事件流：只读转发内核 /v1/events（内存环形缓冲，进程重启即清零）。
-    token 缺失时 xusi 自动签发一枚写进 data/webui_tokens.json。"""
+    """事件流：读实例落盘 data/events.jsonl 尾部（内核观察窗；停机也能读）。
+    内核 v2.10.12 起观察台移出内核，不再走 agent HTTP。"""
     agent, _rec = pair
     return JSONResponse({"id": agent["id"], "events": await asyncio.to_thread(
         agentops.observe, agent["id"], "events", limit)})
@@ -147,7 +146,8 @@ async def api_agent_events(limit: int = 80, pair: tuple = Depends(require_agent)
 
 @router.get("/api/agents/{agent_id}/status")
 async def api_agent_status(pair: tuple = Depends(require_agent)) -> JSONResponse:
-    """内核自报 status（daemon 状态/下次呼吸/工具统计）：只读转发 /v1/status。"""
+    """状态快照（daemon 状态 / 版本 / 大脑可用性）：由 data/ + 账本推导（读文件，
+    停机也能读；内核 v2.10.12 起不走 agent HTTP）。"""
     agent, _rec = pair
     return JSONResponse(await asyncio.to_thread(
         agentops.observe, agent["id"], "status"))
@@ -174,18 +174,9 @@ async def api_agent_session_detail(session_id: str, pair: tuple = Depends(requir
 
 @router.get("/api/agents/{agent_id}/boot")
 async def api_agent_boot(pair: tuple = Depends(require_agent)) -> JSONResponse:
-    """Boot 自述：读磁盘 workspace/BOOT.md 全文（内核 /v1/status 只回
-    {exists, chars}，全文走这里；agent 停机也能看）。缺失（首口呼吸前）
-    → exists=false；超 64k 截断打 truncated。"""
+    """Boot 自述：读磁盘 workspace/BOOT.md 全文（agent 停机也能看）。
+    缺失（首口呼吸前）→ exists=false；超 64k 截断打 truncated。"""
     agent, _rec = pair
     return JSONResponse(await asyncio.to_thread(agentops.boot, agent["id"]))
 
 
-@router.get("/api/agents/{agent_id}/ui-url")
-async def api_agent_ui_url(pair: tuple = Depends(require_agent)) -> JSONResponse:
-    """观测台直连入口（浏览器直连 agent 端口，不走管理面反代）：
-    返回 {port, token, expose, active, enabled}——token 缺失自动签发进
-    data/webui_tokens.json；host 由前端按浏览器视角拼。观察台关着（新 agent
-    缺省）→ enabled=false、token 空：没有入口，前端置灰并提示可改参打开。"""
-    agent, _rec = pair
-    return JSONResponse(await asyncio.to_thread(agentops.ui_url, agent["id"]))

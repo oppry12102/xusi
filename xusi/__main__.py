@@ -7,10 +7,9 @@
     python -m xusi status                # 全部 agent 一览
     python -m xusi doctor                # 环境自检
     python -m xusi create|delete         # agent 增删（进程内直调 agentops，免 HTTP）
-    python -m xusi patch                 # 改参（brains/name/note/expose/runtime/--access-token）
+    python -m xusi patch                 # 改参（brains/name/note/runtime/timezone/--access-token）
     python -m xusi start|stop|pause|resume|restart
     python -m xusi mail|mailbox          # 投信/收信（与 agent 的唯一写通道）
-    python -m xusi observe-token         # 签发观察台 token（CLI-only 机器用）
     python -m xusi check-brains          # 实测密钥池各大脑连通性（/models + 最小 chat）
     python -m xusi fs-list|fs-read|fs-cat|fs-zip|fs-put|fs-mkdir|fs-write|fs-move|fs-delete
                                           # 文件通道：upload/ 可写 · workspace/ 只读
@@ -238,7 +237,7 @@ def cmd_status(args) -> int:
     for r in rows:
         proc = r.get("process", {})
         rt = {"docker": "容器", "bare": "直跑"}.get(r.get("runtime"), "系统")
-        print(f"{r['id']:28} 端口{r['port']:5} {rt}:{proc.get('active', '?'):9} "
+        print(f"{r['id']:28} {rt}:{proc.get('active', '?'):9} "
               f"期望:{r['desired_state']:8} {r['name']}")
     return 0
 
@@ -356,8 +355,8 @@ def cmd_doctor(args) -> int:
         if "price_prompt" not in spec or "price_completion" not in spec:
             print(f"  [WARN] 池条目 {name} 未标价（成本观测将按内核缺省价计——"
                   f"请补 price_prompt/price_completion）")
-    # port_free(cfg.port) 恒 False（管理面端口在分配层被保留），旧写法因此
-    # 恒等 manager_running()——install 前跑 doctor 必误报。改用 ports 的
+    # 管理面端口自检用主机级三态（不再有 agent 端口分配层）——旧写法把
+    # port_free(cfg.port) 恒 False 当判据，install 前跑 doctor 必误报。改用 ports 的
     # 主机级三态检验：空闲、或在跑本服务都算过，其余按状态给可行动的提示。
     mgr_running = systemdctl.manager_running()
     state = ports.port_host_state(cfg.port)
@@ -374,8 +373,6 @@ def cmd_doctor(args) -> int:
     else:
         check("管理面端口空闲或已由本服务监听", False,
               f"端口 {cfg.port} 无监听但 bind 被拒——可能刚停止（TIME_WAIT 窗口），稍候重试")
-    check("agent 端口段有富余", len(ports.available_ports(5)) >= 5,
-          f"可用示例 {ports.available_ports(5)}")
     try:
         unpriv = Path("/proc/sys/net/ipv4/ip_unprivileged_port_start").read_text().strip()
     except OSError:
@@ -470,7 +467,7 @@ def cmd_backups(args) -> int:
 
 
 def cmd_restore(args) -> int:
-    """从备份包恢复 agent 到新 home；可改名 / 换端口。"""
+    """从备份包恢复 agent 到新 home；可改名。"""
     from . import backup
     bp = Path(args.from_path).expanduser().resolve()
     if not bp.is_file():
@@ -479,11 +476,9 @@ def cmd_restore(args) -> int:
     out = backup.restore(
         bp,
         new_id=args.new_id,
-        port=args.port,
         overwrite=args.overwrite,
     )
     print(f"  restored id     : {out['id']}")
-    print(f"  port            : {out['port']}")
     print(f"  home            : {out['home']}")
     print(f"  restored_from   : {out['restored_from']}")
     return 0
@@ -539,8 +534,6 @@ def cmd_create(args) -> int:
             "name": args.name,
             "mission": _arg_text(args.mission),
             "brain_list": [b for b in args.brains.split(",") if b.strip()],
-            "expose": bool(args.expose),
-            "port": args.port,
             "budgets": json.loads(args.budgets) if args.budgets else None,
             "note": args.note or "",
             "source_version": args.source_version or "",
@@ -549,7 +542,6 @@ def cmd_create(args) -> int:
             "extra_config": _arg_text(args.extra_config) if args.extra_config else "",
             "runtime": args.runtime or "",
             "timezone": args.timezone or "",
-            "console": bool(args.console),
         }
     try:
         r = agentops.create_agent(**body)
@@ -563,10 +555,8 @@ def cmd_create(args) -> int:
         return 0
     print(f"  created       : {r['id']}")
     print(f"  name          : {r['name']}")
-    print(f"  port          : {r['port']}")
     print(f"  runtime       : {r['runtime']}")
     print(f"  source        : {r.get('source_version', '')}")
-    print(f"  console       : {'开（观察台 :' + str(r['port']) + '）' if r.get('console') else '关（端口预留 ' + str(r['port']) + '；观察经管理面）'}")
     print(f"  roots         : {len(r.get('roots') or [])} 个（出生供给 [provision]，内核首启物化）")
     return 0
 
@@ -598,9 +588,8 @@ def cmd_delete(args) -> int:
 
 def cmd_patch(args) -> int:
     """改参（与 serve 的 PATCH 同一条 agentops.patch_agent 实现——CLI-only
-    远端机器也能直调）。可改字段 = 簿记层（name/note）+ 进程层（expose，
-    需重启）+ 大脑（brains，下次呼吸生效）+ 运行时（须停止态）+
-    专属 token（--access-token regen/clear）。"""
+    远端机器也能直调）。可改字段 = 簿记层（name/note）+ 大脑（brains，下次
+    呼吸生效）+ 运行时（须停止态）+ 专属 token（--access-token regen/clear）。"""
     from . import agentops
     from .dockerctl import DockerError
     from .systemdctl import SystemdError
@@ -611,10 +600,6 @@ def cmd_patch(args) -> int:
         changes["note"] = args.note
     if args.brains is not None:
         changes["brains"] = [b.strip() for b in args.brains.split(",") if b.strip()]
-    if args.expose is not None:
-        changes["expose"] = args.expose.strip().lower() in ("on", "1", "true", "yes")
-    if getattr(args, "console", None) is not None:
-        changes["console"] = args.console.strip().lower() in ("on", "1", "true", "yes")
     if args.runtime:
         changes["runtime"] = args.runtime
     if args.timezone is not None:
@@ -622,7 +607,7 @@ def cmd_patch(args) -> int:
     if getattr(args, "access_token", None):
         changes["access_token"] = args.access_token
     if not changes:
-        print("error: 至少给一个可改字段（--brains/--name/--note/--expose/--console/--runtime/--timezone/--access-token）",
+        print("error: 至少给一个可改字段（--brains/--name/--note/--runtime/--timezone/--access-token）",
               file=sys.stderr)
         return 2
     try:
@@ -639,9 +624,6 @@ def cmd_patch(args) -> int:
     if "brains" in changes:
         eff = f"（{r['brains_effective']}）" if r.get("brains_effective") else ""
         print(f"  brains : {' → '.join(r.get('brains', []))}{eff}")
-    if r.get("restart_required"):
-        what = "观察台开关" if "console" in changes else "expose"
-        print(f"  {what} 变更已保存——需重启生效（`xusi restart <id>`）")
     return 0
 
 
@@ -707,20 +689,6 @@ def cmd_sessions(args) -> int:
     except agentops.AgentError as e:
         return _cli_agent_error(e)
     print(json.dumps(r, ensure_ascii=False, indent=2))
-    return 0
-
-
-def cmd_observe_token(args) -> int:
-    from . import agentops
-    try:
-        tok = agentops.observe_token(args.agent_id, force_new=bool(args.new))
-    except agentops.AgentError as e:
-        return _cli_agent_error(e)
-    if getattr(args, "json", False):
-        print(tok)
-        return 0
-    print(f"observe token: {tok}")
-    print("（观察台 URL 带 ?mtoken=<此 token> 打开即认证）")
     return 0
 
 
@@ -1000,13 +968,12 @@ usage: xusi remote <cmd> [--on NAME] [参数...]
   check-brains --on NAME                全队密钥池连通性体检（/models + 最小 chat）
   brains    --on NAME                   推送控制端密钥池到远端（轮换 key / 池变更后）
   create    --on NAME <本地 create 参数>  在指定机器创建 agent（@file/--spec 自动上传）
-  patch     --on NAME <agent-id> [--brains a,b] [--name X] [--note Y] [--expose on|off]
-            [--console on|off] [--runtime systemd|docker|bare]
-            改参（brains 切换 / 簿记 / 运行时 / 观察台开关，同本地 patch）
+  patch     --on NAME <agent-id> [--brains a,b] [--name X] [--note Y]
+            [--runtime systemd|docker|bare]
+            改参（brains 切换 / 簿记 / 运行时，同本地 patch）
   start|stop|pause|resume|restart|delete --on NAME <agent-id>
   mail      --on NAME <agent-id> <text>  投信（与 agent 的唯一写通道）
   mailbox   --on NAME <agent-id> [--limit N] [--box outbox|inbox]
-  observe-token --on NAME <agent-id> [--new]
   install   --on NAME                   新机接入：python3.12 + linger + 推代码 + 播种 brains
   adopt     --on NAME                   收编存量部署：升级 → 停 serve → 接管既有 agent
   upgrade   --on NAME                   重推代码 tar / git pull（管理面升级 / 内核版本发布）
@@ -1135,11 +1102,6 @@ def main() -> int:
     c_.add_argument("--mission", default="", help="mission 文本；@file 读文件")
     c_.add_argument("--brains", default="", help="逗号分隔，首个为默认大脑")
     c_.add_argument("--runtime", default="", help="systemd / docker / bare（缺省取配置默认）")
-    c_.add_argument("--expose", action="store_true")
-    c_.add_argument("--port", type=int, default=None,
-                    help="观察台端口（缺省自动分配；端口照常预留——观察台关着时不用）")
-    c_.add_argument("--console", action="store_true",
-                    help="起内核自带的观察台（HTTP 管理页）；缺省不起——观察由管理面读 data/ 文件承担")
     c_.add_argument("--budgets", default=None, help="JSON 字符串")
     c_.add_argument("--note", default=None)
     c_.add_argument("--source-version", default=None)
@@ -1168,15 +1130,12 @@ def main() -> int:
     dl_.add_argument("agent_id")
     dl_.set_defaults(fn=cmd_delete)
 
-    pt_ = sub.add_parser("patch", help="改参 agent（brains/name/note/expose/runtime/access-token）")
+    pt_ = sub.add_parser("patch", help="改参 agent（brains/name/note/runtime/timezone/access-token）")
     pt_.add_argument("agent_id")
     pt_.add_argument("--json", action="store_true", help="输出 JSON（remote 解析用）")
     pt_.add_argument("--name", default=None)
     pt_.add_argument("--note", default=None)
     pt_.add_argument("--brains", default=None, help="逗号分隔（池条目名；老名自动升级）")
-    pt_.add_argument("--expose", default=None, help="on/off")
-    pt_.add_argument("--console", default=None,
-                     help="on/off：内核观察台开关（改后需重启；内核须 ≥ 创建地板）")
     pt_.add_argument("--runtime", default=None, choices=("systemd", "docker", "bare"))
     pt_.add_argument("--timezone", default=None,
                      help="IANA 时区名（如 Asia/Shanghai）——改展示时区，下次呼吸生效")
@@ -1203,11 +1162,6 @@ def main() -> int:
     ss_.add_argument("--limit", type=int, default=30)
     ss_.set_defaults(fn=cmd_sessions)
 
-    ot_ = sub.add_parser("observe-token", help="签发/轮换观察台 token（CLI-only 机器）")
-    ot_.add_argument("agent_id")
-    ot_.add_argument("--json", action="store_true", help="只输出 token 本身（remote 解析用）")
-    ot_.add_argument("--new", action="store_true", help="强制轮换新 token")
-    ot_.set_defaults(fn=cmd_observe_token)
 
     ev_ = sub.add_parser("events", help="事件流一次性快照（只读观察，内存环形缓冲）")
     ev_.add_argument("agent_id")
@@ -1291,7 +1245,6 @@ def main() -> int:
     rs_ = sub.add_parser("restore", help="从备份包恢复 agent（可跨主机）")
     rs_.add_argument("--from", dest="from_path", required=True, help="备份 tar.gz 路径")
     rs_.add_argument("--new-id", default=None, help="恢复后用新 id（避免冲突）")
-    rs_.add_argument("--port", type=int, default=None, help="恢复后端口（默认自动分配；listen host 由注册表 expose 推导）")
     rs_.add_argument("--overwrite", action="store_true", help="覆盖同名已存在 agent")
     rs_.set_defaults(fn=cmd_restore)
 
