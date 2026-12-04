@@ -46,7 +46,7 @@ def test_first_ensure_puts_three_things_in_place(tmp_path, cfg):
     text = guide.read_text(encoding="utf-8")
     assert len(lines) == 1 and "种入" in lines[0]
     assert localshare.CONTAINER_MOUNT == MOUNT and MOUNT in text   # 指南写的是容器内真实路径
-    for must in ("人人可读可写", "不在管理面备份里", "挂载点", "世界根", "并排", "绝对路径"):
+    for must in ("人人可读可写", "不在实例目录里", "挂载点", "世界根", "并排", "绝对路径"):
         assert must in text
     # 指南不是凭证：不收成 600（与出生三件里含 token 的根智能体.json 不同）
     assert stat.S_IMODE(guide.stat().st_mode) != 0o600

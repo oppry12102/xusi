@@ -363,7 +363,7 @@ def xusi_cmd(h: dict, argv: list[str], *, timeout: int = 300) -> subprocess.Comp
 
 # ── 大件分片传输（慢链路：sustained 流必堵，小片+逐片校验+断点续传可过。
 #    tx-sv-1/2 实案：10MB 流 180s 必死，256KB-1MB 片 + md5 逐片校验全过；
-#    d019 1.3GB 备份直推两连断尾，分片全过——2026-11-25/26）──
+#    d019 1.3GB 大件直推两连断尾，分片全过——2026-11-25/26）──
 
 _CHUNK_THRESHOLD = 2 * 1024 * 1024   # 超过 2MB 自动走分片；小件直传零开销
 _CHUNK_SIZE = 1 * 1024 * 1024        # 片大小 1MB（sv 链路实测全过）
@@ -622,7 +622,7 @@ def remote_agent_op(h: dict, op: str, argv: list[str], *, timeout: int = 300
     return xusi_cmd(h, [op] + argv, timeout=timeout)
 
 
-# ── 接入 / 升级 / 备份 / 恢复 ────────────────────────────────────────────
+# ── 接入 / 升级 ──────────────────────────────────────────────────────────
 
 
 def _sudo(h: dict, cmd: str) -> str:
@@ -943,33 +943,6 @@ def _stop_serve(h: dict) -> None:
                     timeout=60)
     if cp.returncode != 0:
         raise RemoteError(f"停 serve 失败：{(cp.stderr or '').strip()[:200]}")
-
-
-def backup_host(h: dict, agent_id: str, out_dir: Path) -> Path:
-    """远端 `xusi backup` → 取最新备份包 scp 回控制端 out_dir/。"""
-    cp = xusi_cmd(h, ["backup", agent_id], timeout=600)
-    if cp.returncode != 0:
-        raise RemoteError(f"远端备份失败：{(cp.stderr or cp.stdout).strip()[-300:]}")
-    d = h.get("dir", REMOTE_DIR)
-    cp = run_remote(h, f"ls -t {d}/etc/backups/*.tar.gz 2>/dev/null | head -1", timeout=30)
-    remote_path = cp.stdout.strip()
-    if not remote_path:
-        raise RemoteError("远端备份目录里没有包（backup 命令未产出？）")
-    out_dir.mkdir(parents=True, exist_ok=True)
-    local = out_dir / Path(remote_path).name
-    scp_from(h, remote_path, local)
-    return local
-
-
-def restore_host(h: dict, local_tar: Path, argv: list[str],
-                 *, timeout: int = 600) -> subprocess.CompletedProcess:
-    """备份包推上远端 → 远端 `xusi restore --from <远端路径> <argv>`。"""
-    local = local_tar.expanduser().resolve()
-    if not local.is_file():
-        raise RemoteError(f"备份文件不存在：{local}")
-    remote_path = f"/tmp/xusi-remote/{local.name}"
-    scp_to(h, local, remote_path)
-    return xusi_cmd(h, ["restore", "--from", remote_path] + list(argv), timeout=timeout)
 
 
 def remote_patch(h: dict, agent_id: str, body: dict, *, apply_restart: bool = False,

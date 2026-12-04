@@ -462,7 +462,7 @@ def main_stopped(unit: str) -> bool:
 
 
 def kill_signal(unit: str, sig: str) -> None:
-    """给容器内 daemon 主进程发信号（SIGSTOP/SIGCONT：暂停/续跑/备份冻结窗）。
+    """给容器内 daemon 主进程发信号（SIGSTOP/SIGCONT：暂停/续跑）。
 
     走 docker exec 在容器内发——管理面是普通用户，对宿主 root 的容器进程
     发不了信号；exec 以容器内 root 行动。只冻 daemon，不碰 tini 与大脑

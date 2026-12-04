@@ -146,6 +146,14 @@ def _rt(agent: dict):
     return systemdctl
 
 
+def runtime_state(agent: dict) -> str:
+    """按注册表 runtime 查 agent 载体状态（doctor/status 统一入口）。
+
+    只读；载体模块须满足 xusi/runtime_contract.py 的 Runtime 契约。
+    """
+    return _rt(agent).unit_state(_unit(agent))
+
+
 def _source_for(agent: dict) -> Path:
     """该 agent 的 xuseek 源码目录 = 实例私有副本 instances/<id>/xuseek/
     （创建时从版本仓库解压，实例间完全隔离，可各跑各的版本）。"""
@@ -197,7 +205,7 @@ def _resolve_source_choice(src_ver: str) -> str:
 
 def _validate_brains(bl: list[str]) -> list[str]:
     """校验大脑列表，返回规范化列表（老名已升级为新名——见 brains.py
-    validate_selection；create / patch / restore 共用同一份断言）。"""
+    validate_selection；create / patch 共用同一份断言）。"""
     try:
         return brains.validate_selection(bl)
     except ValueError as e:
@@ -612,8 +620,7 @@ def _git_baseline(src: Path, ver: str) -> None:
 def spawn_and_verify(rec: dict) -> None:
     """拉起进程载体（systemd 单元 / docker 容器）+ 端口验收。失败抛 AgentError。
 
-    公开给 backup.restore 复用（create 的私有实现提级——恢复与创建走同一条
-    拉起路径，别再各自 systemdctl.spawn_agent）。"""
+    create/reconcile 共用同一条拉起验收路径。"""
     _spawn_unit(rec)
     _wait_ready(rec, rt=_rt(rec))
 
@@ -765,13 +772,12 @@ def pause(agent_id: str) -> dict:
     rt = _rt(agent)
     if rt.unit_state(unit) != "active":
         raise AgentError("agent 未在运行，无法暂停（先 start）")
-    # 先落期望态再发信号：备份冻结窗收尾会重读期望态决定解冻与否（备份的
-    # SIGCONT 会把管理员刚 pause 的 agent 复活且无人再冻——reconcile 只在
-    # 管理面启动跑）。反序（先 SIGSTOP 后写注册表）留一个「信号已落、期望
-    # 态仍 running」的窗口，备份误判为自己冻的并解冻，之后才补写 paused。
+    # 先落期望态再发信号：任何 SIGCONT 收尾都会重读期望态决定解冻与否；
+    # 反序（先 SIGSTOP 后写注册表）留一个「信号已落、期望态仍 running」的
+    # 窗口，可能把刚暂停的 agent 复活且无人再冻（reconcile 只在管理面启动跑）。
     # SIGSTOP 本身失败（罕见，unit 刚验过 active）：期望态已 paused、进程
     # 仍在跑——留待下次管理面重启的 reconcile 收敛（它只在启动时跑，见上），
-    # 期间注册表 paused 与实际不符；比反序的「备份复活 pause」窗口轻得多。
+    # 期间注册表 paused 与实际不符；比反序的「复活 pause」窗口轻得多。
     registry.update_agent(agent_id, {"desired_state": "paused"})
     rt.kill_signal(unit, "SIGSTOP")
     audit(f"agent.pause", agent=agent_id)
@@ -1487,7 +1493,7 @@ def reconcile() -> list[dict]:
                     # DockerError → 记入 report.error，不动注册表，等 daemon
                     # 恢复后容器 unless-stopped 自动回活
                 elif rt.main_stopped(unit):
-                    # 冻结孤儿：manager 在备份冻结窗 / pause 中途崩掉留下的态
+                    # 冻结孤儿：manager 在 pause 中途崩掉留下的态
                     # （期望 running 却被 SIGSTOP——载体层 state 仍 active，
                     # 单纯比对期望态发现不了）。SIGCONT 幂等，恢复呼吸。
                     rt.kill_signal(unit, "SIGCONT")

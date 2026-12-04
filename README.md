@@ -37,7 +37,7 @@ python3 -m xusi doctor       # 环境自检
   不自动发）：admin 在改参对话框「专属密钥」栏生成/重置/吊销，或 CLI
   `xusi patch <id> --access-token regen|clear`。属地受限——只能访问绑定的
   那一个 agent：状态/日志/会话/事件、启停/暂停/重启、投信收信、文件管理、
-  观测台直连；创建/改参/删除/备份/接入或遥控服务器一律 403，访问别的
+  观测台直连；创建/改参/删除/接入或遥控服务器一律 403，访问别的
   agent 一律 404（与不存在同形，防探测）。专属 token 视角下 roots 里的
   根 token 打码（`·已打码·`），防根凭证二次泄露。重置使旧 token 立即
   失效；删除 agent 记录即 token 消亡。API 响应永不回 token 明文
@@ -109,14 +109,15 @@ systemd 进程与信号（spawn/stop/SIGSTOP/SIGCONT/journalctl）是宿主职�
 ```
 xusi/
 ├── xusi/                管理面源码（Python 3.12，stdlib + fastapi/uvicorn）
-│   ├── api/             路由（agent_routes / backup_routes / meta_routes / auth / models）
+│   ├── api/             路由（agent_routes / files_routes / meta_routes / auth / models）
 │   ├── agentops.py      agent 全生命周期 + 投信/收信（邮箱写通道）+ 只读观察与会话
 │   ├── systemdctl.py    systemd 用户单元封装（spawn 注入 PyPI 镜像 env）
+│   ├── manager.py       管理面自身状态（doctor 的 manager_running）
+│   ├── runtime_contract.py  Runtime 三后端契约（测试单源）
 │   ├── registry.py      注册表（agent 簿记 + 期望态）etc/agents.json（600）
 │   ├── brains.py        密钥池 → 创建时渲染一次 agent config.toml（厂段 models=[...] 展开为每模型一个平级条目）
 │   ├── ports.py         端口三重检验（注册表∪内核监听∪bind试探）
 │   ├── authtok.py       管理面凭证两档（verify → rec：admin 通吃 / 智能体专属属地受限）
-│   ├── backup.py        本地备份（SIGSTOP 冻结窗快照）
 │   └── webui/           单文件管理页
 ├── etc/
 │   ├── xusi.toml        监听/端口段/版本仓库路径 + [admin].secret（admin token）
@@ -145,7 +146,7 @@ xusi/
   前置、目录布局与排障见 `docs/container-runtime.md`。
 - **创建地板**：新建只认 xuseek ≥ 2.10.20（`serve` 首启物化；出生供给经
   config `[provision]` 由内核物化 + 身体纯守护 + 信/铃由内核送达）——更低
-  版本一律拒绝；升级目标 / 备份恢复仍用旧地板 ≥ 2.7.80。
+  版本一律拒绝；升级目标仍用旧地板 ≥ 2.7.80。
 - **起号查重**：id 由 xusi 起（`agent-<4-hex>`，即目录名 / 容器名），起号前先查
   本机注册表 + 根目录（引路星）在册号；根目录问不到就不起号。
 - **暂停** = SIGSTOP 冻结大脑（它自起的后台服务继续跑；容器模式同语义——
@@ -154,13 +155,9 @@ xusi/
   切换后不自动启动）、时区与大脑成员/默认（brains——手术式重渲染 config.toml
   的 [brain]+[brains.*] 段，**下次呼吸生效、不重启**；其余段逐字节保留）。
   mission / 预算在创建后归 **agent 自治**——投信让它自己改 config.toml
-  （内核每口呼吸热重载；改前建议让 agent 自行备份）。
+  （内核每口呼吸热重载；改前建议自行留底）。
 - **密钥轮换**：改 `etc/brains.toml` → 对 agent 做一次 PATCH（改 brains 或任意
   字段触发重渲染）→ 下次呼吸生效。卡片上点大脑 chip 可直接切换默认。
-- **备份**：停止态可用；运行中为 SIGSTOP 冻结窗快照（jsonl 均为追加型文件，一致性
-  风险低；容器模式同走冻结窗）。备份 meta 记 runtime 随包走（旧包默认 systemd；
-  docker 备份恢复到无 docker 机器会早失败）。agent 自己的凭证文件
-  （webui_tokens.json）不进备份包，恢复后由 agent 自行重建。
 - **xuseek-v2 版本仓库**：管理员把版本源码打包投放 `versions/xuseek-v2-<版本号>.zip`
   （打包方法见 `docs/versions.md`；**整个 versions/ 目录不入 git**——zip 含私有源码）。
   versions/ 是源码**唯一事实源**：新建 agent **一律**从版本仓库解压成实例私有副本

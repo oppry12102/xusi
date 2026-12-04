@@ -92,8 +92,8 @@ instances/
   `end_session(restart=true)` 只重启容器内进程、不重渲染 compose，挂不上。
 - **不挂的情形**：实例目录里已有非空的 `share/`（如裸机形态时自建的私有目录）——
   挂载会把它盖住，所以原样留着并在 spawn 时告警；把那里的东西改名或搬走即恢复。
-- **宿主视角**：`instances/<id>/share/` 只是个空挂载点——备份看到的仍是它
-  （共享内容只在 `share/` 一份，不随各实例的备份走）。
+- **宿主视角**：`instances/<id>/share/` 只是个空挂载点——共享内容只在
+  `share/` 一份，不在实例目录里。
 - 只挂容器形态（runtime=docker）；systemd / bare 形态不挂。
 
 ## 创建 / 切换
@@ -118,7 +118,6 @@ instances/
 | 停止 | 瞬态单元回收 | `compose down`（容器回收，镜像保留） |
 | 暂停/续跑 | SIGSTOP/SIGCONT 主进程 | **同语义**：exec 进容器只冻 daemon 主进程（不用 `docker pause`——那会连大脑自起的服务一起冻） |
 | 日志 | journalctl | `docker logs --tail`（json-file 10m×3 轮转，防写穿磁盘） |
-| 备份冻结窗 | SIGSTOP/SIGCONT | 同走冻结窗（按 runtime 分派） |
 | 优雅停 | TimeoutStopSec=20 | `stop_grace_period: 30s` |
 | 运行时环境 | 管理面创建时备实例 venv（主依赖现装） | 镜像带主依赖；部署垫片首启备 `--system-site-packages` venv（继承镜像依赖、可写） |
 

@@ -6,7 +6,7 @@
 > `/v1/events`、`/v1/status`（观察 token 缺失时 xusi 自动签发一枚写进
 > `data/webui_tokens.json`），会话索引读事实账 session_end 行。
 > 本 API 只做管理面自己的事：agent 簿记、进程生命周期、邮箱、
-> 备份、只读观察。**彻底本地化管理**——互联由 xuseek 内核自己完成
+> 只读观察。**彻底本地化管理**——互联由 xuseek 内核自己完成
 > （根智能体 + `[[roots]]` 出生交割，见内核 docs/interconnect.md），xusi 不参与。
 >
 > agent 的对外呈现（观察台、自建服务）是 xuseek 自家业务——怎么访问由 agent
@@ -17,7 +17,7 @@
 - 鉴权（两档，登录方式相同：`Authorization: Bearer <token>` 或 `?mtoken=<token>`）：
   **admin token**（`etc/xusi.toml` 的 `[admin].secret`，通吃）与
   **智能体专属 token**（按需经改参 PATCH 签发，见 §2；属地受限——只能访问
-  绑定的那一个 agent：观察/生命周期/邮箱/文件可用，创建/改参/删除/备份/
+  绑定的那一个 agent：观察/生命周期/邮箱/文件可用，创建/改参/删除/
   远端管理一律 403，访问别的 agent 一律 404）
 - 端口：默认 8601；agent 端口段默认 8602–8699
 
@@ -57,9 +57,6 @@
 | `POST /api/remote/install?host=X` | admin | 一键接入（python3.12+linger+推代码+播种 brains+自检；2-5 分钟，幂等） |
 | `POST /api/remote/adopt?host=X` | admin | 一键收编存量部署（探测根→回写清单→升级→停 serve→验证；幂等） |
 | `POST /api/remote/upgrade?host=X` | admin | 重推代码 tar（管理面升级 / 内核版本发布） |
-| `POST /api/remote/agents/{id}/backup?host=X` | admin | 远端备份 → 拉回 etc/remote-backups/ |
-| `GET /api/remote/backups` | admin | 已拉回的远端备份清单 |
-| `POST /api/remote/restore` | admin | 备份包推上远端恢复（跨主机迁移） |
 
 ## 2. Agent CRUD 与生命周期
 
@@ -94,7 +91,7 @@ curl -X POST http://SERVER:8601/api/agents \
 - `source_version`：缺省 = 仓库最新版（解压成实例私有副本）；versions/ 是源码唯一
   事实源，仓库为空时创建报错。**创建地板**：新建只认 ≥ 2.10.20（`serve` 首启物化；出生供给经
   config `[provision]` 由内核物化 + 身体纯守护）——更低版本创建即 400；
-  升级目标 / 备份恢复仍用 ≥ 2.7.80
+  升级目标仍用 ≥ 2.7.80
 - 观察：xusi 直接读 agent 的落盘文件（事件 / 守护状态 / 会话 / Boot / 邮箱）；
   内核 v2.10.12 起观察台移出内核，创建/改参不再有 console / expose / port 字段。
   id 由 xusi 起（`agent-<4-hex>`），起号前查本机注册表 + 根目录在册号（根目录
@@ -117,8 +114,7 @@ curl -X POST http://SERVER:8601/api/agents \
   instance_id/roots/extra_config，chmod 600），**此后 xusi 不再改写该文件**
   （唯一例外：改参按密钥池手术式重渲染 [brain] + [brains.*] 段，见下）。
   `instance_id` = 终身 id（世界唯一、迁移随行）——身份的事实源在实例自己
-  身上，注册表只是「本机住着谁」的缓存；克隆（restore new_id）时随新 id
-  手术改写
+  身上，注册表只是「本机住着谁」的缓存
 - 启动验收 = 进程载体 active（systemd 单元 / docker 容器，按 runtime 分派）
   + 端口进入监听（不再探 agent 的 HTTP；host 网络下容器监听同样出现在宿主
   端口表，验收路径与 systemd 完全一致）
@@ -147,7 +143,7 @@ curl -X POST http://SERVER:8601/api/agents \
 - **mission / budgets 已归 agent 自治**——PATCH 它们返回 400，并提示
   投信让 agent 自己修改自己的 config.toml（内核每口呼吸热重载）
 - `access_token`（**伪字段**，不走普通改参路径）：`"regen"` = 签发/重置、
-  `"clear"` = 吊销**智能体专属 token**（管理面登录用、属地受限，见 §8）。
+  `"clear"` = 吊销**智能体专属 token**（管理面登录用、属地受限，见 §7）。
   regen 的响应带 `access_token_issued`（**仅此一次**，此后任何端点都只回
   `{state, created_at}` 元信息）；重置使旧 token 立即失效；审计记
   `agent.token.regen` / `agent.token.clear`（不记 token 值）。可与普通字段
@@ -211,7 +207,7 @@ curl 'http://SERVER:8601/api/agents/{id}/mailbox?box=outbox&limit=50' \
 | `GET /api/agents/{id}/fs?path=` | 列目录（目录优先名字序；`path` 空 = 根视图：upload + workspace 两行；单目录 2000 条封顶） |
 | `GET /api/agents/{id}/fs/file?path=&mode=text` | 文本预览（JSON）：256KB 截断打 `truncated`；`\x00`/非 UTF-8 → `binary:true`；upload/ 内小文本带 `editable:true`（≤2MB） |
 | `GET /api/agents/{id}/fs/file?path=&mode=raw[&download=1]` | 流式下载：位图（png/jpg/gif/webp/bmp/ico）可 inline，其余（svg/html/pdf 等可带脚本的）一律 `octet-stream + attachment`——防同源 XSS；`nosniff` + `no-store` |
-| `GET /api/agents/{id}/fs/zip?path=` | 目录打 zip 下载（打包前扫符号链接逃逸，与 backup 同防线） |
+| `GET /api/agents/{id}/fs/zip?path=` | 目录打 zip 下载（打包前扫符号链接逃逸，与文件通道同防线） |
 | `POST /api/agents/{id}/fs/upload?path=<目录>&overwrite=0\|1` | multipart 多文件（字段名 `files`）：文件名只取 basename、原子落盘；重名不覆盖 → 进 `skipped` 回报 |
 | `POST /api/agents/{id}/fs/mkdir` | `{"path": "upload/a/b"}`（多级；只收 upload/ 前缀） |
 | `POST /api/agents/{id}/fs/write` | `{"path", "text"}` 新建/保存文本（≤2MB；父目录须已存在） |
@@ -239,23 +235,7 @@ curl 'http://SERVER:8601/api/agents/{id}/logs?limit=300' \
 `journalctl --user -u <unit>`；docker = `docker logs --tail N <容器>`
 （compose 渲染时配了 json-file 10m×3 轮转）。
 
-## 7. 备份 / 恢复
-
-| 端点 | 说明 |
-|---|---|
-| `POST /api/agents/{id}/backup` | 备份 data/ + workspace/ + config.toml 到 etc/backups/（运行中 = SIGSTOP 冻结窗快照，按 runtime 分派）。备份包不携带专属 token——恢复/克隆出的 agent 需重新签发 |
-| `GET /api/agents/{id}/backups[?with_meta=1]` | 该 agent 的备份清单 |
-| `GET /api/backups[?with_meta=1]` | 全量备份清单（从备份克隆用） |
-| `GET /api/backups/{key}` | 备份元数据 + 包内 meta |
-| `DELETE /api/backups/{key}` | 删除备份包 |
-| `POST /api/restore` | 恢复：`{key}`（WebUI 回滚）或 `{key, new_id, port, brains, note}`（克隆；WebUI 的 new_id 自动生成 `agent-xxxx`，前缀统一） |
-
-恢复 = 解压 → versions 重建私有源码副本 → 写注册表 → 启动。agent 自己的凭证
-文件（webui_tokens.json）不进备份包，恢复后由 agent 自行重建。备份 meta 记
-`runtime` 随包走：docker 备份恢复到无 docker 机器时**早失败**（BackupError，
-先修环境再恢复）；旧备份无该字段 → systemd。
-
-## 8. 错误与安全
+## 7. 错误与安全
 
 - 统一 JSON：`{"detail": "<人类可读信息>"}`；业务错误 400、系统错误 500
 - admin token 不出现在任何响应里；`/api/node` 只回公开身份字段
@@ -273,7 +253,7 @@ curl 'http://SERVER:8601/api/agents/{id}/logs?limit=300' \
   regen|clear`）；按需签发，创建不自动发
 - **属地边界**：只能访问绑定的那一个 agent——`GET /api/agents` 只回它、
   访问别的 agent 一律 404（与「不存在」同文案，防枚举探测）、对自己
-  PATCH/DELETE/备份与一切管理面操作 403（创建/远端/机器簿/密钥池/缺省根/
+  PATCH/DELETE 与一切管理面操作 403（创建/远端/机器簿/密钥池/缺省根/
   版本仓库/可用端口/node 改名全在其中）
 - **打码**：专属 token 的视角下 roots 里的根 token 显示 `·已打码·`（address
   保留），防根凭证经受限凭证二次泄露；admin 视角不变

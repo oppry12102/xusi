@@ -28,7 +28,7 @@ _OPTIONAL_FIELDS = ("temperature", "timeout", "price_prompt", "price_completion"
 
 # 老名 → 新名（池条目改名的一次性别名）：厂商段展开为多模型平级条目后，
 # 老段名（deepseek/glm）在池里查无此人——校验时自动升级并落快照，
-# 旧快照与旧备份的 PATCH/restore 都走得通。
+# 旧快照与旧配置的 PATCH 路径都走得通。
 _LEGACY_ALIASES = {
     "deepseek": "deepseek-v4-flash",   # 原 [brains.deepseek] model = deepseek-v4-flash
     "glm": "glm-5.3",                  # 原 [brains.glm] model = glm-5.2 → 平级新大脑
@@ -124,8 +124,8 @@ def validate_selection(bl: list[str]) -> list[str]:
     """校验大脑选择：非空、都在密钥池里、都有 key。失败抛 ValueError（带用户可读信息）。
 
     返回**规范化列表**：老名自动升级为新名（_LEGACY_ALIASES——池条目改名后
-    旧快照/旧备份里的名字仍走得通，升级结果由调用方落快照）。
-    create / patch / restore 共用同一份断言——恢复侧原先手抄了一份等价检查，
+    旧快照里的名字仍走得通，升级结果由调用方落快照）。
+    create / patch 共用同一份断言——原先另一处手抄了一份等价检查，
     两处会各自漂移，收敛到这里。"""
     if not bl:
         raise ValueError("至少选择一家大脑")
@@ -251,7 +251,7 @@ def render_agent_config(mission: str, brains: list[str], budgets: dict | None = 
         "# ═══════════════════════════════════════════════════════════════════",
         "# 本文件由墟司（xusi 管理面）在创建时渲染一次——出生配置。",
         "# 此后归你（agent）自治：调预算请直接编辑（内核每个大循环热重载，无需",
-        "# 重启；改前建议自行备份）。方向/使命改 playbook/初心.md（内核热重载），",
+        "# 重启；改前建议自行留底）。方向/使命改 playbook/初心.md（内核热重载），",
         "# 身份号在 workspace/peers.json 的 my_id。例外：大脑段 [brain] + [brains.*]",
         "# 由管理面改参按密钥池重渲染——你在这两段里的手改会被覆盖（下次呼吸生效）。",
         "# 新大脑的 api_key 可经管理邮箱向管理员索取。",

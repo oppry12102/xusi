@@ -11,10 +11,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
 import shutil
 import tempfile
-from datetime import datetime
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
@@ -22,10 +20,9 @@ from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 
 from .. import agentops, files, remote
-from ..config import get_config
 from .auth import require_admin
 from .models import (CreateAgentReq, FsMoveReq, FsPathReq, FsWriteReq, MailReq,
-                     PatchAgentReq, RemoteRestoreReq)
+                     PatchAgentReq)
 
 router = APIRouter()
 
@@ -250,59 +247,6 @@ async def api_remote_upgrade(host: str = Query(...),
     return {"ok": True}
 
 
-@router.post("/api/remote/agents/{agent_id}/backup")
-async def api_remote_backup(agent_id: str, host: str = Query(...),
-                            _rec: dict = Depends(require_admin)) -> dict:
-    """远端备份 → scp 拉回控制端 etc/remote-backups/<机器名>/。"""
-    h = _host(host)
-    safe_name = re.sub(r"[^\w.\-]", "_", h.get("name") or host)
-    out_dir = get_config().etc_dir / "remote-backups" / safe_name
-    try:
-        local = await asyncio.to_thread(remote.backup_host, h, agent_id, out_dir)
-    except remote.RemoteError as e:
-        raise HTTPException(400, str(e))
-    agentops.audit("remote.backup", host=h.get("name", host), agent=agent_id,
-                   file=local.name)
-    return {"ok": True, "path": str(local), "name": local.name}
-
-
-@router.get("/api/remote/backups")
-def api_remote_backups(_rec: dict = Depends(require_admin)) -> dict:
-    """控制端已拉回的远端备份清单。"""
-    root = get_config().etc_dir / "remote-backups"
-    items = []
-    if root.is_dir():
-        for p in sorted(root.rglob("*.tar.gz")):
-            st = p.stat()
-            items.append({"host": p.parent.name, "name": p.name, "path": str(p),
-                          "size": st.st_size,
-                          "mtime": datetime.fromtimestamp(st.st_mtime)
-                          .strftime("%Y-%m-%dT%H:%M:%SZ")})
-    return {"backups": items}
-
-
-@router.post("/api/remote/restore")
-async def api_remote_restore(req: RemoteRestoreReq,
-                             _rec: dict = Depends(require_admin)) -> dict:
-    """备份包推上远端并恢复（跨主机迁移的腿）。from_path = 控制端本机路径
-    （通常来自 GET /api/remote/backups）。"""
-    h = _host(req.host)
-    path = Path(req.from_path).expanduser().resolve()
-    argv = []
-    if req.new_id:
-        argv += ["--new-id", req.new_id]
-    if req.overwrite:
-        argv.append("--overwrite")
-    try:
-        cp = await asyncio.to_thread(remote.restore_host, h, path, argv)
-    except remote.RemoteError as e:
-        raise HTTPException(400, str(e))
-    _check(cp, "远端恢复")
-    agentops.audit("remote.restore", host=h.get("name", req.host),
-                   from_file=path.name)
-    return {"ok": True, "out": cp.stdout}
-
-
 # ── 远端文件通道（upload/ 可写 · workspace/ 只读；远端 `xusi fs-*` 同一份
 #    files.py 实现，校验/原子写/审计都在远端发生，控制端只做 ssh 搬运）─────
 
@@ -454,8 +398,7 @@ async def api_remote_fs_delete(agent_id: str, host: str = Query(...), path: str 
     return r
 
 
-# 注意：泛化的 {action} 路由必须注册在全部具体路由（mail/mailbox/sessions/
-# backup 等）之后——FastAPI 按注册顺序匹配，放前面会把具体路由吞成 {action} 而 404。
+# 注意：泛化的 {action} 路由必须注册在全部具体路由（mail/mailbox/sessions/fs 等）之后——FastAPI 按注册顺序匹配，放前面会把具体路由吞成 {action} 而 404。
 @router.post("/api/remote/agents/{agent_id}/{action}")
 async def api_remote_agent_op(agent_id: str, action: str, host: str = Query(...),
                               _rec: dict = Depends(require_admin)) -> dict:

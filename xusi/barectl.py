@@ -9,7 +9,7 @@ Restart=always）+ pidfile + 日志文件：
 - 实例重启后进程归零、需手动 spawn-all——与零管理机开机自愈缺口同类，接受
 
 Runtime 协议与 systemdctl/dockerctl 形状对齐（spawn/state/brief/stop/
-restart/main_stopped/kill_signal/reset_failed/manager_running/journal_tail）。
+restart/main_stopped/kill_signal/reset_failed/journal_tail）。
 """
 from __future__ import annotations
 
@@ -169,7 +169,7 @@ def restart(unit: str) -> None:
 
 
 def main_stopped(unit: str) -> bool:
-    """主进程是否 T 态（暂停/备份冻结窗判据——进程组 SIGSTOP 后组长转 T）。"""
+    """主进程是否 T 态（暂停判据——进程组 SIGSTOP 后组长转 T）。"""
     pid = _read_pid(unit)
     if pid is None:
         return False
@@ -193,10 +193,6 @@ def kill_signal(unit: str, sig: str) -> None:
 
 def reset_failed(unit: str) -> None:
     pass  # 无失败态持久化
-
-
-def manager_running() -> bool:
-    return True  # bare 无管理器——恒可用
 
 
 def journal_tail(unit: str, n: int = 200) -> str:

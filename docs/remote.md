@@ -77,16 +77,12 @@ python3 -m xusi remote doctor               # 全队自检（--on 单机）
 `remote create` 的参数与本地 `xusi create` 完全相同（`--on` 放最前；`@file` 参数
 自动 scp 到远端）；`--spec agent.json` 与 `POST /api/agents` body 同构。
 
-### ③ 升级 / 迁移
+### ③ 升级 / 密钥
 
 ```bash
 python3 -m xusi remote upgrade --on VM-0-8-ubuntu   # 重推代码 tar
 python3 -m xusi remote brains --on VM-0-8-ubuntu    # 推送密钥池（轮换 key / 池变更后）
 # （控制端 versions/ 放了新内核 zip 后 upgrade 一次 = 全队内核版本发布）
-
-python3 -m xusi remote backup --on VM-0-8-ubuntu agent-xxxx
-# → etc/remote-backups/<机器名>/<包名>.tar.gz
-python3 -m xusi remote restore --on 另一台 --from 包路径 [--new-id …] [--port …]
 ```
 
 ## 3. 远端机器上的样子
@@ -95,7 +91,7 @@ python3 -m xusi remote restore --on 另一台 --from 包路径 [--new-id …] [-
 ~/work/xusi/          代码 + 数据自洽目录（agent 单元 ExecStart 锚定这里）
   xusi/          管理面代码（控制端推来，本机零维护）
   docs/ versions/
-  etc/           brains.toml（密钥池）、agents.json（注册表）、backups/
+  etc/           brains.toml（密钥池）、agents.json（注册表）
   instances/     agent 家目录
 ```
 
@@ -109,9 +105,9 @@ python3 -m xusi remote restore --on 另一台 --from 包路径 [--new-id …] [-
 切到某台远端机器后：
 
 - **卡片网格**渲染该机全部 agent（状态/运行时/大脑/端口同款徽章），卡片操作
-  （启动/停止/暂停/重启/删除/备份/详情）全部经控制端中转 ssh 作用于远端；
+  （启动/停止/暂停/重启/删除/详情）全部经控制端中转 ssh 作用于远端；
 - **「＋ 新建 agent」**对话框选「目标机器」= 远端时，提交即远端创建
-  （同步等待 1-3 分钟；从备份克隆暂只支持本机）；
+  （同步等待 1-3 分钟）；
 - **未接入的主机**显示空态 + 「一键接入」按钮（2-5 分钟，幂等）；
 - **远端详情抽屉**：状态 + 事件（一次性快照，ssh 观察通道——与本地同一条
   observe 实现，agent 端口零暴露）+ 信箱（投信/收信）+ 会话索引 + Boot 自述
@@ -187,6 +183,5 @@ python = ".venv/bin/python"         # adopt 自动回写（venv 存在时）
 - **agent 变更随呼吸生效**：remote 的 CRUD 与 WebUI/API 是同一套 agentops 实现，
   语义完全一致（创建渲染一次出生 config，此后归 agent 自治）。
 - **控制端是单点**：控制端 repo 丢 = 管理能力停（agent 本身不受影响，单元照跑）。
-  控制端自己照常 `xusi backup --all` 自保。
 - 密码先明文阶段：清单 600；接口 GET /api/hosts 会回明文（admin 鉴权）。后续
   若要收紧，改成「只写不回显」并建议 key 优先。

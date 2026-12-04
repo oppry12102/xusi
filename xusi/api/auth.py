@@ -8,7 +8,7 @@
 - require_admin        仅 admin（role != admin → 403）
 - require_agent        属地访问：专属 token 只能碰绑定的那个（越界 → 404，
                        与「不存在」同文案同状态码，防枚举探测）+ 存在性检查
-- require_admin_agent  admin + agent 存在（PATCH / DELETE / 备份等管理动作）
+- require_admin_agent  admin + agent 存在（PATCH / DELETE 等管理动作）
 """
 from fastapi import Depends, HTTPException, Request
 
@@ -50,7 +50,7 @@ def require_agent(agent_id: str, rec: dict = Depends(require_auth)) -> tuple[dic
 
 
 def require_admin_agent(agent_id: str, rec: dict = Depends(require_auth)) -> tuple[dict, dict]:
-    """admin token + agent 存在性检查（改参/删除/备份等管理动作用）。"""
+    """admin token + agent 存在性检查（改参/删除等管理动作用）。"""
     if rec.get("role") != "admin":
         raise HTTPException(403, "此操作需要 admin token")
     agent = registry.get_agent(agent_id)

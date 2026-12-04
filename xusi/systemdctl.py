@@ -109,3 +109,107 @@ def stall_timer_remove(unit: str) -> None:
               f"{tunit}.timer", f"{tunit}.service"], timeout=15)
     except SystemdError:
         pass
+
+
+# ── Runtime 协议（agentops._rt 的统一调用面）─────────────────────────
+# 只做 systemd 用户单元查询/生命周期；看门狗清理不在协议内。
+# 契约单源见 xusi/runtime_contract.py，三后端 conformance 测试防再漂移。
+
+def unit_state(unit: str) -> str:
+    """active / inactive / failed / not-found / unknown。"""
+    try:
+        out = _run(["systemctl", "--user", "show", unit,
+                    "-p", "ActiveState", "--value"], timeout=10).strip()
+        return out or "unknown"
+    except SystemdError:
+        return "not-found"
+
+
+def unit_brief(unit: str) -> dict[str, Any]:
+    """单元摘要：状态、主 PID、自动重启次数、最近一次退出码。not-found 也返回结构。"""
+    try:
+        out = _run(["systemctl", "--user", "show", unit,
+                    "-p", "ActiveState", "-p", "SubState", "-p", "MainPID",
+                    "-p", "NRestarts", "-p", "ExecMainStatus",
+                    "-p", "ActiveEnterTimestamp"], timeout=10)
+        props: dict[str, str] = {}
+        for line in out.splitlines():
+            if "=" in line:
+                k, v = line.split("=", 1)
+                props[k] = v
+        pid = props.get("MainPID", "")
+        nres = props.get("NRestarts", "")
+        st = props.get("ExecMainStatus", "")
+        return {
+            "active": props.get("ActiveState") or "not-found",
+            "sub": props.get("SubState", ""),
+            "main_pid": int(pid) if pid.isdigit() else None,
+            "auto_restarts": int(nres) if nres.lstrip("-").isdigit() else 0,
+            "last_exit_status": int(st) if st.lstrip("-").isdigit() else None,
+            "active_since": props.get("ActiveEnterTimestamp") or None,
+        }
+    except SystemdError as e:
+        return {"active": "not-found", "sub": "", "main_pid": None,
+                "auto_restarts": 0, "last_exit_status": None, "active_since": None,
+                "error": str(e)}
+
+
+def unit_load_state(unit: str) -> str:
+    """LoadState：loaded / not-found。瞬态单元停止并回收后为 not-found。"""
+    try:
+        out = _run(["systemctl", "--user", "show", unit, "-p", "LoadState", "--value"],
+                   timeout=10)
+        return out.strip() or "not-found"
+    except SystemdError:
+        return "not-found"
+
+
+def stop(unit: str) -> None:
+    """停止单元。已消失（not-found）视为成功——stop 语义本就幂等。"""
+    if unit_load_state(unit) == "not-found":
+        return
+    try:
+        _run(["systemctl", "--user", "stop", unit], timeout=40)
+    except SystemdError as e:
+        if "not loaded" in str(e).lower():
+            return
+        raise
+
+
+def restart(unit: str) -> None:
+    _run(["systemctl", "--user", "restart", unit], timeout=60)
+
+
+def main_stopped(unit: str) -> bool:
+    """单元主进程是否处于 SIGSTOP 冻结态（/proc State: T）。"""
+    pid = unit_brief(unit).get("main_pid")
+    if not pid:
+        return False
+    try:
+        with open(f"/proc/{pid}/status", "rb") as f:
+            for line in f:
+                if line.startswith(b"State:"):
+                    state = line.split(b":", 1)[1].strip().split()[0]
+                    return state in (b"T", b"t")
+    except (OSError, IndexError):
+        return False
+    return False
+
+
+def kill_signal(unit: str, sig: str) -> None:
+    """给单元主进程发信号（SIGSTOP/SIGCONT 用于暂停/续跑）。"""
+    _run(["systemctl", "--user", "kill", unit, "--signal", sig, "--kill-who", "main"],
+         timeout=15)
+
+
+def reset_failed(unit: str) -> None:
+    _run(["systemctl", "--user", "reset-failed", unit], timeout=10)
+
+
+def journal_tail(unit: str, n: int = 200) -> str:
+    """单元最近 n 行日志（journald，agent 的 stdout/stderr 都在这里）。"""
+    try:
+        return _run(["journalctl", "--user", "-u", unit, "-n", str(n),
+                     "--no-pager", "-o", "short"], timeout=15)
+    except SystemdError as e:
+        return f"（日志读取失败：{e}）"

@@ -347,39 +347,6 @@
     <button id="btn-create" class="pri">创建并启动</button></div>
 </dialog>
 
-<!-- 备份对话框 -->
-<dialog id="dlg-backup">
-  <div class="dlg-h">📦 备份 agent <button onclick="dlgBackup.close()">✕</button></div>
-  <div class="dlg-b">
-    <p class="hint" style="margin:0">把当前 agent 的 <code class="mono">data/</code> + <code class="mono">workspace/</code> + <code class="mono">config.toml</code> 打成 tar 包到本地 etc/backups/。
-      排除：<code>.venv/</code>、<code>xuseek/</code>、<code>__pycache__/</code>、<code>*.pyc</code>、<code>webui_tokens.json</code>。
-      运行中备份 = SIGSTOP 冻结窗快照（jsonl 为追加型文件，一致性风险低）。</p>
-    <div><label>agent</label>
-      <div id="bk-id" class="mono" style="font-size:13px;color:var(--sub)"></div></div>
-    <div><label>备份原因（写入 meta）</label>
-      <input id="bk-reason" type="text" value="manual" placeholder="manual / pre-modify / scheduled..."></div>
-    <div id="bk-err" class="err"></div>
-  </div>
-  <div class="dlg-f"><button onclick="dlgBackup.close()">取消</button>
-    <button id="btn-backup-go" class="pri">开始备份</button></div>
-</dialog>
-
-<!-- 回滚对话框：原地还原（同 id + 同端口） -->
-<dialog id="dlg-restore">
-  <div class="dlg-h">↺ 回滚 agent <button onclick="dlgRestore.close()">✕</button></div>
-  <div class="dlg-b">
-    <p class="hint" style="margin:0">从本地 etc/backups/ 选一个备份，<b>原地还原到当前 agent</b>（沿用原 id 与原端口；
-      内部走 stop → 删旧实例 → 解压备份 → 重启）。要改名 / 换端口克隆新实例请走「新建 agent → 从备份克隆」。</p>
-    <div><label>原 agent</label>
-      <div id="rs-id" class="mono" style="font-size:13px;color:var(--sub)"></div></div>
-    <div><label>选备份（最近的在最上面）</label>
-      <div id="rs-list" class="bklist"><p class="hint" style="color:var(--sub)">（加载中…）</p></div></div>
-    <div id="rs-err" class="err"></div>
-  </div>
-  <div class="dlg-f"><button onclick="dlgRestore.close()">取消</button>
-    <button id="btn-restore-go" class="pri">↺ 原地回滚</button></div>
-</dialog>
-
 <!-- 详情抽屉 -->
 <div id="drawer">
   <div class="dh"><span class="nm" id="d-nm"></span><span class="aid mono" id="d-id" style="color:var(--sub);font-size:12px"></span>
@@ -428,7 +395,7 @@
       <div><label>时区（改后下次呼吸生效，不重启）</label>
         <select id="e-timezone"></select></div>
       <div><label>备注（可选）</label><input id="e-note" type="text"></div>
-      <div><label>专属密钥 <span style="font-weight:400;color:var(--sub);font-size:12px;margin-left:6px">管理面登录用 · 属地受限：只能访问这一个 agent（不能创建/改参/备份/远端管理）</span></label>
+      <div><label>专属密钥 <span style="font-weight:400;color:var(--sub);font-size:12px;margin-left:6px">管理面登录用 · 属地受限：只能访问这一个 agent（不能创建/改参/远端管理）</span></label>
         <div style="display:flex;gap:8px;align-items:center">
           <span id="e-at-state" class="hint" style="font-size:12.5px"></span>
           <span style="flex:1"></span>
@@ -456,8 +423,6 @@
 const $ = s => document.querySelector(s);
 const dlgNew = document.getElementById("dlg-new");
 const dlgEdit = document.getElementById("dlg-edit");
-const dlgBackup = document.getElementById("dlg-backup");
-const dlgRestore = document.getElementById("dlg-restore");
 const dlgFs = document.getElementById("dlg-fs");
 const drawer = document.getElementById("drawer");
 const TOKKEY = "xusi_token";
@@ -846,7 +811,7 @@ async function refresh(first = false) {
     if (!meAdmin) {
       scope = "local";
       banner.textContent = `专属模式 · 本 token 仅绑定「${who.name || who.agent_id}」` +
-        "——创建/改参/备份/远端管理已收敛";
+        "——创建/改参/远端管理已收敛";
     }
     $("#ver").textContent = "v" + h.version;
     $("#login-tip").hidden = true;
@@ -1006,16 +971,12 @@ function renderCards(list) {
     }
     acts.push(`<button onclick="openDetail('${a.id}')">详情</button>`);
     const stopped = !run && ds !== "paused";
-    // ⋯ 菜单（备份/回滚/删除）是管理动作——仅 admin 渲染（专属 token 后端也 403）
+    // ⋯ 菜单（删除）是管理动作——仅 admin 渲染（专属 token 后端也 403）
     if (stopped && me?.role === "admin") {
       const ovId = `ov-${a.id}`;
-      // 远端：回滚（restore 对话框）未做——备份直接执行拉回控制端
-      const restoreBtn = isR ? "" : `<button onclick="openRestore('${a.id}')">↺ 回滚</button>`;
       acts.push(`<span class="ov" style="margin-left:auto">
-        <button class="ov-btn" onclick="ovToggle('${a.id}', event)" title="备份 / 回滚 / 删除">⋯</button>
+        <button class="ov-btn" onclick="ovToggle('${a.id}', event)" title="删除">⋯</button>
         <div class="ov-menu" id="${ovId}" hidden>
-          <button onclick="backupOne('${a.id}')">📦 备份</button>
-          ${restoreBtn}
           <button class="ov-danger ov-del" data-id="${a.id}" data-name="${esc(a.name)}">🗑 删除</button>
         </div></span>`);
     }
@@ -1314,109 +1275,6 @@ async function createBlank() {
   } catch (e) { $("#f-err").textContent = e.message; }
   finally { $("#btn-create").disabled = false; }
 }
-
-/* ── 备份 / 回滚 ─────────────────────────────────── */
-async function backupOne(id) {
-  document.querySelectorAll(".ov-menu").forEach(m => m.hidden = true);
-  if (me?.role !== "admin") { alert("备份需要 admin token"); return; }
-  const a = agentsCache.find(x => x.id === id);
-  if (!a || (a.process || {}).active === "active" || a.desired_state === "paused") {
-    alert("agent 必须在停止态才能备份");
-    return;
-  }
-  if (scope !== "local") {
-    // 远端备份直接执行：远端出包 → scp 拉回控制端 etc/remote-backups/
-    if (!confirm(`备份远端（${scope}）agent「${a.name}」并拉回控制端？`)) return;
-    try {
-      const r = await api(`/api/remote/agents/${id}/backup?host=${encodeURIComponent(scope)}`,
-                          {method: "POST"});
-      alert(`已备份并拉回控制端：${r.name}`);
-    } catch (e) { alert(e.message); }
-    return;
-  }
-  $("#bk-id").textContent = `${a.name} (${id})`;
-  $("#bk-reason").value = "manual";
-  $("#bk-err").textContent = "";
-  dlgBackup.showModal();
-}
-$("#btn-backup-go").onclick = async () => {
-  const id = $("#bk-id").textContent.match(/\(([^)]+)\)/)?.[1];
-  if (!id) return;
-  const reason = $("#bk-reason").value.trim() || "manual";
-  $("#btn-backup-go").disabled = true; $("#bk-err").textContent = "";
-  try {
-    const r = await api(`/api/agents/${id}/backup`,
-      {method: "POST", body: JSON.stringify({reason})});
-    dlgBackup.close();
-    alert(`已备份\n  key  : ${r.key}\n  size : ${(r.size_bytes / 1024).toFixed(1)} KB\n  meta : ${r.meta?.snapshot_reason || reason} @ ${r.meta?.snapshot_at}`);
-    refresh();
-  } catch (e) { $("#bk-err").textContent = e.message; }
-  finally { $("#btn-backup-go").disabled = false; }
-};
-
-let _rsBackups = [];
-
-async function openRestore(id) {
-  document.querySelectorAll(".ov-menu").forEach(m => m.hidden = true);
-  if (me?.role !== "admin") { alert("回滚需要 admin token"); return; }
-  const a = agentsCache.find(x => x.id === id);
-  if (!a || (a.process || {}).active === "active" || a.desired_state === "paused") {
-    alert("agent 必须在停止态才能回滚");
-    return;
-  }
-  $("#rs-id").textContent = `${a.name} (${id})`;
-  $("#rs-err").textContent = "";
-  $("#rs-list").innerHTML = `<p class="hint" style="color:var(--sub)">（加载中…）</p>`;
-  dlgRestore.showModal();
-  try {
-    _rsBackups = await api(`/api/agents/${id}/backups?with_meta=1`);
-  } catch (e) { $("#rs-err").textContent = e.message; _rsBackups = []; }
-  renderRsList();
-}
-
-function renderRsList() {
-  const el = $("#rs-list");
-  if (!_rsBackups.length) {
-    el.innerHTML = `<p class="hint" style="color:var(--sub)">（没有备份——先去点「📦 备份」做一个）</p>`;
-    return;
-  }
-  el.innerHTML = _rsBackups.map((b, i) => {
-    const m = b.meta || {};
-    const reason = m.snapshot_reason || "-";
-    return `<label class="bkrow" data-i="${i}">
-      <input type="radio" name="rs-key" value="${i}">
-      <span class="ts">${esc(b.mtime)}</span>
-      <span class="rs">${esc(reason)}</span>
-      <span class="hint" style="color:var(--sub);font-size:12px">${(b.size_bytes/1024).toFixed(1)} KB</span>
-      <span class="mono" style="color:var(--sub);font-size:12px">${esc(b.key.slice(-20))}</span>
-    </label>`;
-  }).join("");
-  el.firstElementChild?.click();
-}
-$("#rs-list").addEventListener("click", e => {
-  const row = e.target.closest(".bkrow");
-  if (!row) return;
-  row.querySelector("input[type=radio]").checked = true;
-  [...row.parentElement.children].forEach(r => r.classList.toggle("on", r === row));
-});
-$("#btn-restore-go").onclick = async () => {
-  const id = $("#rs-id").textContent.match(/\(([^)]+)\)/)?.[1];
-  if (!id) return;
-  const checked = $("#rs-list input[type=radio]:checked");
-  if (!checked) { $("#rs-err").textContent = "请先选一个备份"; return; }
-  const key = _rsBackups[parseInt(checked.value, 10)]?.key;
-  if (!key) return;
-  $("#btn-restore-go").disabled = true; $("#rs-err").textContent = "";
-  try {
-    const r = await api(`/api/restore`, {method: "POST", body: JSON.stringify({
-      key, overwrite: true})});
-    dlgRestore.close();
-    alert(`已原地回滚\n  id   : ${r.id}\n  home : ${r.home}\n  来自 : ${r.restored_from}`);
-    refresh();
-    openDetail(r.id);
-  } catch (e) { $("#rs-err").textContent = e.message; }
-  finally { $("#btn-restore-go").disabled = false; }
-};
 
 /* ── 详情抽屉 ─────────────────────────────────────── */
 const TABS = ["状态", "事件", "会话", "管理员", "同伴", "工具", "Boot", "文件", "日志"];
@@ -1866,7 +1724,7 @@ $("#e-at-regen").onclick = async () => {
   const had = editCur.access_token?.state === "set";
   if (!confirm(had
     ? "重置将使旧专属 token 立即失效（正在用它登录的页面会被踢下线）。继续？"
-    : "为该 agent 签发专属 token？\n属地受限：只能访问这一个 agent，不能创建/改参/备份/远端管理。")) return;
+    : "为该 agent 签发专属 token？\n属地受限：只能访问这一个 agent，不能创建/改参/远端管理。")) return;
   $("#e-err").textContent = "";
   try {
     const r = await api(`/api/agents/${editCur.id}`,

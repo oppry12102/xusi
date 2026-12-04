@@ -55,7 +55,7 @@ class XusiConfig:
                                  # 本字段的用途仅是签发/校验；不要写到 /api/* 响应里。
     node_id: str = ""           # 节点身份 = etc/node.id 的内容（首次 serve 自动生成，
                                  # URL-safe 8 字节；gitignored、600；不可改——改它会失去
-                                 # 与历史备份的关联性）。
+                                 # 与历史身份的关联性）。
                                  # 临时覆盖：环境变量 XUSI_NODE_ID。
 
     default_roots: list = field(default_factory=list)  # [[default_roots]] 缺省根智能体
@@ -97,8 +97,6 @@ class XusiConfig:
     @property
     def audit_file(self) -> Path: return self.etc_dir / "audit.jsonl"
     @property
-    def backup_dir(self) -> Path: return self.root / "etc" / "backups"
-    @property
     def webui_dir(self) -> Path: return self.root / "xusi" / "webui"
     @property
     def docs_dir(self) -> Path: return self.root / "docs"
@@ -121,7 +119,7 @@ class XusiConfig:
 
     def ensure_dirs(self) -> None:
         for d in (self.etc_dir, self.instances_dir, self.trash_dir,
-                  self.versions_dir, self.share_dir, self.backup_dir, self.webui_dir):
+                  self.versions_dir, self.share_dir, self.webui_dir):
             d.mkdir(parents=True, exist_ok=True)
 
 

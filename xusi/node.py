@@ -1,5 +1,5 @@
 """节点身份：name 走 etc/node.json（可改，UI 改）；
-id 走 etc/node.id（不可改——本机持久身份；改它会失去与历史备份的关联性）。
+id 走 etc/node.id（不可改——本机持久身份；改它会失去与历史身份的关联性）。
 
 去耦合的不变式：
   - node.json 只存 name（连同 updated_at）

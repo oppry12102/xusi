@@ -8,14 +8,14 @@ agent 取件路径：内核 file_read/file_write 以 workspace 为牢（够不�
 上传后的「投信告知」就按这个路径写法告知 agent。
 
 删除一律软删：挪进 etc/.trash/fs/<agent-id>/…（管理面领土，不占实例体积、
-不进备份包），误删可捞回。
+不进实例本体），误删可捞回。
 
 安全模型（_safe）三道闸：
 1. 首段白名单——路径第一段必须是 upload / workspace，实例目录其余
    （data/、config.toml、xuseek/ 源码副本）彻底不可见；
 2. 逐段名校验——拒空段、`.`、`..`、控制字符、超长名（防拼路径绕过）；
 3. resolve 后 containment——符号链接指向开放区外的一律拒绝
-   （与 backup.py 的逃逸防线同口径）。
+   （与文件通道逃逸防线同口径）。
 
 三层共用同一份实现：api/files_routes.py（本地 HTTP）、__main__.py 的
 fs-* 子命令（远端零管理机经 ssh 执行的就是这份代码，校验在远端发生）。
@@ -245,7 +245,7 @@ def zip_dir(agent_id: str, rel: str) -> tuple[Path, Path]:
     调用方负责流出后删临时目录（路由层挂 BackgroundTask）。
 
     打包前扫符号链接逃逸（followlinks=False 的 walk + resolve 验 containment，
-    与 backup.py 同防线）：workspace 是 agent 任意写的，混进指向区外的链接
+    与文件通道同防线）：workspace 是 agent 任意写的，混进指向区外的链接
     就会把区外文件（config.toml 的 key 等）打进来。"""
     p, root, shared = _safe_base(agent_id, rel)
     if not p.is_dir():

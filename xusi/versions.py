@@ -44,7 +44,7 @@ KERNEL_FLOOR = "2.7.80"
 # ——管理面不往 workspace/ 直写任何东西。v2.10.20 起含注销路径/detach 组/
 # 耳故障可见等评审修复；新建地板 = 2.10.20（v2.10.15–.18 仍要求先 init，且
 # 适配器已不带该步）。
-# 与 KERNEL_FLOOR 分开：升级/备份恢复仍用旧地板（备份包自带 workspace）。
+# 与 KERNEL_FLOOR 分开：升级仍用旧地板。
 CREATE_FLOOR = "2.10.20"
 
 _ZIP_RE = re.compile(r"^(?:xuseek|xuseek2|xuseek-v2)-(?P<v>[A-Za-z0-9][A-Za-z0-9._-]*)\.zip$")

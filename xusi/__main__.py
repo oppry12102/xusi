@@ -28,7 +28,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import __version__, barectl
+from . import __version__, barectl, manager
 from .config import ROOT, get_config
 
 DEPS = ["fastapi>=0.110", "uvicorn[standard]>=0.27", "httpx[socks]>=0.27",
@@ -358,7 +358,7 @@ def cmd_doctor(args) -> int:
     # 管理面端口自检用主机级三态（不再有 agent 端口分配层）——旧写法把
     # port_free(cfg.port) 恒 False 当判据，install 前跑 doctor 必误报。改用 ports 的
     # 主机级三态检验：空闲、或在跑本服务都算过，其余按状态给可行动的提示。
-    mgr_running = systemdctl.manager_running()
+    mgr_running = manager.manager_running()
     state = ports.port_host_state(cfg.port)
     if state == "free":
         check("管理面端口空闲或已由本服务监听", True)
@@ -392,13 +392,18 @@ def cmd_doctor(args) -> int:
     if droots:
         print(f"  [INFO] 缺省根智能体：{len(droots)} 个（创建对话框预填："
               + "、".join(r["address"] for r in droots) + "）")
-    units = subprocess.run(["systemctl", "--user", "list-units", "xusi-a-*",
-                            "--no-legend", "--plain"], capture_output=True, text=True)
-    n_units = len([l for l in units.stdout.splitlines() if l.strip()])
-    print(f"  [INFO] 运行中的 agent 单元：{n_units} 个")
+    from . import agentops, registry
+    n_units = 0
+    for _a in registry.list_agents():
+        try:
+            if agentops.runtime_state(_a) == "active":
+                n_units += 1
+        except Exception:
+            pass
+    print(f"  [INFO] 运行中的 agent：{n_units} 个")
     # 双运行时：docker 是可选路径——缺省运行时是 docker 时才算 FAIL；
     # 否则只报 INFO（含 docker agent 计数与可行动提示），systemd agent 不受影响
-    from . import dockerctl, registry
+    from . import dockerctl
     d_ok, d_hint = dockerctl.docker_available()
     n_doc = len([a for a in registry.list_agents() if a.get("runtime") == "docker"])
     if cfg.default_runtime == "docker":
@@ -412,76 +417,6 @@ def cmd_doctor(args) -> int:
                  "（不影响 systemd 运行时；要建容器 agent 先修复）"))
     print("结论：" + ("全部通过 ✓" if ok else "存在未通过项 ✗"))
     return 0 if ok else 1
-
-
-# ── backup / backups / restore ────────────────────────────────────────
-
-def cmd_backup(args) -> int:
-    """备份一个或全部 agent（运行中 SIGSTOP 冻结窗快照）；产物落到 etc/backups/。"""
-    from . import backup
-    # 载体故障（docker daemon 未起/单元缺失竞态等）与 BackupError 同级收编，
-    # 单机与 --all 两条路径一致打印诊断而非 traceback
-    from .dockerctl import DockerError
-    from .systemdctl import SystemdError
-    if args.all:
-        from . import registry
-        from . import agentops as _aops
-        n_ok = n_skip = 0
-        for a in registry.list_agents():
-            try:
-                info = backup.snapshot(a["id"], reason=args.reason)
-                print(f"  ✓ {a['id']:28} {info['size_bytes']:>8} B  {info['key']}")
-                n_ok += 1
-            except (backup.BackupError, SystemdError, DockerError) as e:
-                print(f"  · {a['id']:28} 跳过：{e}", file=sys.stderr)
-                n_skip += 1
-        print(f"==> 完成 {n_ok} 个，{n_skip} 个跳过")
-        return 0
-    if not args.agent_id:
-        print("error: 需要 agent-id 或 --all", file=sys.stderr)
-        return 2
-    try:
-        info = backup.snapshot(args.agent_id, reason=args.reason)
-    except (backup.BackupError, SystemdError, DockerError) as e:
-        # 冻结窗要经载体发信号：载体故障与备份前置失败一样打印诊断
-        # （与 --all 分支同一捕获面）
-        return _cli_agent_error(e)
-    print(f"  agent  : {info['meta']['agent_id']}")
-    print(f"  key    : {info['key']}")
-    print(f"  size   : {info['size_bytes']} B")
-    print(f"  reason : {info['meta']['snapshot_reason']}")
-    print(f"  at     : {info['meta']['snapshot_at']}")
-    return 0
-
-
-def cmd_backups(args) -> int:
-    """列出某 agent（缺省全部）的备份包。"""
-    from . import backup
-    rows = backup.list_backups(agent_id=args.agent_id)
-    if not rows:
-        print("(没有备份)" if args.agent_id else "(没有备份——先 `xusi backup <id>`)")
-        return 0
-    for r in rows:
-        print(f"  {r['mtime']}  {r['size_bytes']:>10} B  {r['key']}")
-    return 0
-
-
-def cmd_restore(args) -> int:
-    """从备份包恢复 agent 到新 home；可改名。"""
-    from . import backup
-    bp = Path(args.from_path).expanduser().resolve()
-    if not bp.is_file():
-        print(f"error: 备份文件不存在：{bp}", file=sys.stderr)
-        return 2
-    out = backup.restore(
-        bp,
-        new_id=args.new_id,
-        overwrite=args.overwrite,
-    )
-    print(f"  restored id     : {out['id']}")
-    print(f"  home            : {out['home']}")
-    print(f"  restored_from   : {out['restored_from']}")
-    return 0
 
 
 # ── agent CRUD（进程内直调 agentops——与 serve 同一条实现；跨进程并发由
@@ -921,40 +856,6 @@ def _remote_brains(h: dict) -> int:
     return 0
 
 
-def _remote_backup(h: dict, args) -> int:
-    from . import remote
-    agent_id = (list(args.rest) or [""])[0]
-    if not agent_id:
-        print("error: 需要 agent id：xusi remote backup --on H <agent-id>",
-              file=sys.stderr)
-        return 2
-    out_dir = Path(args.out).expanduser() if getattr(args, "out", None) \
-        else get_config().etc_dir / "remote-backups" / h.get("name", "host")
-    try:
-        local = remote.backup_host(h, agent_id, out_dir)
-    except remote.RemoteError as e:
-        print(f"error: {e}", file=sys.stderr)
-        return 2
-    print(f"  备份已拉回：{local}")
-    return 0
-
-
-def _remote_restore(h: dict, args) -> int:
-    from . import remote
-    try:
-        cp = remote.restore_host(h, Path(args.from_path), list(args.rest))
-    except remote.RemoteError as e:
-        print(f"error: {e}", file=sys.stderr)
-        return 2
-    if cp.stdout:
-        print(cp.stdout, end="" if cp.stdout.endswith("\n") else "\n")
-    if cp.returncode != 0:
-        if cp.stderr:
-            print(cp.stderr, file=sys.stderr, end="")
-        return 2
-    return 0
-
-
 class _UsageError(Exception):
     pass
 
@@ -979,8 +880,6 @@ usage: xusi remote <cmd> [--on NAME] [参数...]
   upgrade   --on NAME                   重推代码 tar / git pull（管理面升级 / 内核版本发布）
   upgrade-agent --on NAME <agent-id> [--version X] [--force]
                                         升级远端 agent 内核副本（自改检查→停→换→起）
-  backup    --on NAME <agent-id> [--out DIR]  远端备份 → 拉回控制端
-  restore   --on NAME --from FILE [恢复参数]   备份包推上远端并恢复（跨主机迁移）\
 """
 
 
@@ -1019,8 +918,6 @@ def _remote_main(argv: list[str]) -> int:
         if rcmd == "status" and "--json" in rest:
             rest.remove("--json")
             json_out = True
-        out = take("--out") if rcmd == "backup" else None
-        from_path = take("--from", required=True) if rcmd == "restore" else None
     except _UsageError:
         return 2
 
@@ -1055,10 +952,6 @@ def cmd_remote(args) -> int:
                                                                timeout=900))
     if rfn == "brains":
         return _remote_brains(hosts[0])
-    if rfn == "backup":
-        return _remote_backup(hosts[0], args)
-    if rfn == "restore":
-        return _remote_restore(hosts[0], args)
     if rfn == "create":
         return _remote_one(hosts[0], lambda h: remote.remote_create(h, list(args.rest),
                                                                     timeout=900))
@@ -1231,22 +1124,6 @@ def main() -> int:
     init_.add_argument("--rotate", action="store_true",
                        help="已有 secret 时强制轮换（重新生成）")
     init_.set_defaults(fn=cmd_init)
-
-    bp_ = sub.add_parser("backup", help="备份 agent 的 data + workspace（冻结窗快照）")
-    bp_.add_argument("agent_id", nargs="?", default="")
-    bp_.add_argument("--all", action="store_true", help="备份所有 agent（运行中走 SIGSTOP 冻结窗快照）")
-    bp_.add_argument("--reason", default="manual", help="备份原因（manual/pre-modify/...）")
-    bp_.set_defaults(fn=cmd_backup)
-
-    bl_ = sub.add_parser("backups", help="列出备份包")
-    bl_.add_argument("agent_id", nargs="?", default="", help="可选 agent-id 过滤")
-    bl_.set_defaults(fn=cmd_backups)
-
-    rs_ = sub.add_parser("restore", help="从备份包恢复 agent（可跨主机）")
-    rs_.add_argument("--from", dest="from_path", required=True, help="备份 tar.gz 路径")
-    rs_.add_argument("--new-id", default=None, help="恢复后用新 id（避免冲突）")
-    rs_.add_argument("--overwrite", action="store_true", help="覆盖同名已存在 agent")
-    rs_.set_defaults(fn=cmd_restore)
 
     args = p.parse_args()
     return args.fn(args)

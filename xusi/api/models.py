@@ -86,29 +86,6 @@ class HostProbeReq(BaseModel):
     via: str | None = Field(default=None, description="跳板机（清单 name）")
 
 
-class RemoteRestoreReq(BaseModel):
-    """远端恢复：from_path = 控制端本机备份包路径（通常来自 /api/remote/backups）。"""
-    host: str = Field(min_length=1, description="目标机器（清单 name）")
-    from_path: str = Field(min_length=1, description="备份 tar.gz 的控制端本机路径")
-    new_id: str | None = Field(None, description="恢复后用新 id（避免冲突）")
-    overwrite: bool = Field(False, description="覆盖同名已存在 agent")
-
-
-class BackupReq(BaseModel):
-    reason: str = Field("manual", description="备份原因（manual/pre-modify/...）；写进 meta")
-
-
-class RestoreReq(BaseModel):
-    from_path: str | None = Field(None, description="备份 tar.gz 本机路径（CLI 用）")
-    key: str | None = Field(None, description="备份 key（WebUI 用：从 LocalBackend 取，免下载）")
-    new_id: str | None = Field(None, description="恢复后用新 id（避免冲突；WebUI 克隆自动生成 agent-xxxx）")
-    overwrite: bool = Field(False, description="覆盖同名已存在 agent")
-    brains: list[str] | None = Field(None, description="覆盖备份 meta.brains；克隆对话框用，"
-                                                  "让用户从 xusi 大脑池显式选，而不是沿用 meta")
-    note: str | None = Field(None, description="覆盖备份 meta.note；克隆对话框用，"
-                                           "自动写'从备份克隆于 YYYY-MM-DD'")
-
-
 class PatchNodeReq(BaseModel):
     """改名（仅 name 可改；id/role 走 toml，API 改不了）。"""
     name: str = Field(min_length=1, max_length=64, description="新显示名")

@@ -3,7 +3,7 @@
 - admin token = `etc/xusi.toml` 的 `[admin].secret`，通吃所有 `/api/*`；
 - 智能体专属 token = 注册表记录的 `access_token` 字段（管理面 PATCH 改参
   按需签发），属地受限：只能访问绑定的那一个 agent，管理能力（创建/改参/
-  删除/备份/远端）全部 403。
+  删除/远端）全部 403。
 
 其余凭证仍归各家：
 - 根智能体 token（创建时经 [[roots]] 渲染进出生 config，内核交割后即死键——
