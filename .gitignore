@@ -27,8 +27,6 @@ etc/hosts.toml
 etc/.registry.lock
 # 链路竞速结果缓存（per-host 当选链路 + 时间戳，无敏感字段）
 etc/link_cache.json
-# 远端备份拉回目录（remote backup 的落点）
-etc/remote-backups/
 # agent 实例目录（config.toml 含 key、data/ 含 token 与会话）
 instances/
 # xuseek-v2 源码（自管副本：部署时从 GitHub 拉取，见 etc/xusi.toml source_repo）
@@ -43,7 +41,6 @@ versions/
 __pycache__/
 *.pyc
 *.tmp
-etc/backups/
 # Claude Code harness 配置（本地权限/项目记忆；每台机器独立）
 .claude/
 # 旧 token 轮换时被改名留底的废弃文件（含明文凭证，永不入库）
