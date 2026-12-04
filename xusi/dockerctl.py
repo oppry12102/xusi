@@ -188,23 +188,12 @@ def _render_compose(unit: str, source_dir: Path, home: Path, host: str,
         pip_arg = f"        PIP_INDEX: {_yq(pip_index)}\n"
     # 进程死由 compose restart 拉起；容器内没有 sd_notify 消费者，内核不再
     # 自建停滞看门狗。收信口由 serve 进程内起（读 peers.json 自条目 address）。
-    # 观察台开关（2026-12-02）：开 = serve --host/--port + HTTP 探活（端口进入
-    # 监听 = 预检已通过）；关（新 agent 缺省）= serve --no-console，不绑任何口——
-    # 就绪由 agentops._wait_ready 读内核落盘事实（data/serve_ready.json 更新）判定，
-    # 故不配 healthcheck。healthcheck 本身只是诊断：Docker 不因 unhealthy 自动
-    # 重启（除非另有 autoheal）；进程死由 restart 策略拉起。
-    if console:
-        command = f'["serve", "--host", {_yq(host)}, "--port", {_yq(str(port))}]'
-        healthcheck = (
-            "    healthcheck:\n"
-            f"      test: [\"CMD-SHELL\", {_yq(f'curl -fsS http://127.0.0.1:{port}/v1/health || exit 1')}]\n"
-            "      interval: 15s\n"
-            "      timeout: 3s\n"
-            "      start_period: 300s\n"
-            "      retries: 5\n")
-    else:
-        command = '["serve", "--no-console"]'
-        healthcheck = ""
+    # 观察台开关（2026-12-04）：内核 v2.10.12 起观察台已移出内核（deploy/console/
+    # 部署侧可选件）——身体恒为纯守护，不绑观察台端口、不带任何 console 旗标。
+    # console 形参保留只为注册表兼容（不再影响渲染）。就绪由 agentops._wait_ready
+    # 读内核落盘事实（serve_ready）判定，故不配 healthcheck；进程死由 restart 拉起。
+    command = '["serve"]'
+    healthcheck = ""
     # 容器入口 = 实例自己的 launcher（内核不做布局嗅探；legacy xuseek-v2 同式）。
     # 部署垫片（备 --system-site-packages venv）只在 ≥2.10.1 镜像里有；
     # 旧镜像沿用镜像自带入口（旧根 shim / 固定 launcher），故按版本渲染。

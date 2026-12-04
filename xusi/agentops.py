@@ -474,7 +474,8 @@ def create_agent(name: str, mission: str, brain_list: list[str], *,
     不给（None）= 用缺省根 etc/xusi.toml [[default_roots]]（引路星是全舰的根目录，
     四条创建路径一致）；显式给空列表 [] = 不接根（根本身等特例）。
 
-    console（可选）：起不起内核自带的观察台（HTTP 管理页）。缺省关——观察由
+    console（可选，已退役）：内核 v2.10.12 起观察台移出内核（deploy/console 部署侧
+    可选件）；本参数仅为注册表兼容保留，不再影响部署渲染。缺省关——观察由
     管理面读 data/ 落盘文件承担；开了才有 /ui/ 与 /v1/*。端口照常预留（以后
     改参打开即用）。创建后可经 patch_agent 开关（需重启）；内核须 ≥ CREATE_FLOOR。
     extra_config（可选）：管理员自由 TOML

@@ -87,8 +87,8 @@ def spawn_agent(unit: str, source_dir: str, home: str, host: str, port: int, *,
                                 "host": host, "port": port,
                                 "console": bool(console)}, ensure_ascii=False))
     url = os.environ.get("XUSI_UV_INDEX_URL", DEFAULT_UV_INDEX_URL)
-    serve = ("serve --no-console" if not console          # 不带观察台（内核 ≥ v2.9.116）
-             else f"serve --host {host} --port {port}")
+    # 内核 v2.10.12 起观察台移出内核（deploy/console 部署侧可选件）——身体恒为纯守护。
+    serve = "serve"
     inner = (f"export UV_INDEX_URL={shlex.quote(url)} PIP_INDEX_URL={shlex.quote(url)}; "
              f"while true; do "
              f"{shlex.quote(str(Path(source_dir) / 'xuseek.sh'))} --home {shlex.quote(home)} "
