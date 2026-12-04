@@ -1,5 +1,11 @@
 # 容器运行时（docker）—— agent 的第二种跑法
 
+> **2026-12-04 现行（v2.10.20）**：容器入口 = 镜像 `tini + python3 -m xuseek`；
+> xusi 渲染 `working_dir=源码根`、`XUSEEK_HOME=/data`，直接 up `serve`（首启
+> 物化世界，幂等）。没有 entrypoint 垫片/launcher/锚点/venv 创建；
+> 大脑自己的包走 `pip install --user`（HOME=/data）。本文中 venv/垫片段落为
+> 历史记录。
+>
 > xusi 每个 agent 可选两种运行时：**systemd**（默认，系统进程）与 **docker**
 > （容器，host 网络）。两种方式在界面上完全一致，仅多一个「容器/系统」徽章；
 > 切换 = **停止 → 改参 → 启动**。本文是容器模式的运维手册（内核侧的镜像设计
@@ -7,9 +13,10 @@
 
 ## 前置
 
-   新建另过创建地板 ≥ v2.10.1（出生供给经 config [provision] 物化 +
-   `serve`：新 agent 身体恒为纯守护（内核 v2.10.12 起观察台移出内核），容器不绑端口、不配
-   healthcheck——就绪由 xusi 读内核落盘事实（data/serve_ready.json）判定；
+   新建另过创建地板 ≥ v2.10.20（`serve` 首启物化；出生供给经
+   config [provision] 由内核物化：新 agent 身体恒为纯守护（内核 v2.10.12 起
+   观察台移出内核），容器不绑端口、不配 healthcheck——就绪由 xusi 读内核落盘事实
+   （账本 serve_ready 行）判定；
    进程死由容器 `restart: unless-stopped` 拉起（容器内无 sd_notify 消费者，
    内核不再自带看门狗）；收信口由 serve 进程内起（读 peers.json 自条目地址））。
    内存帽用容器 cgroup（OOM 是内核信号，容器 restart 是执行器）；不要用宿主

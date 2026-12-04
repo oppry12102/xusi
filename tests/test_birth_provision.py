@@ -90,9 +90,12 @@ def test_render_no_provision_when_empty(tmp_path, monkeypatch):
 
 def test_xusi_never_writes_workspace(tmp_path, monkeypatch):
     """创建只落 config.toml；workspace/ 一个字节都不写——出生文件归内核物化。"""
-    monkeypatch.setattr(versions, "extract", lambda ver, d: (
-        Path(d).mkdir(parents=True, exist_ok=True),
-        (Path(d) / "xuseek.sh").write_text("#!/bin/sh\n")))
+    def _extract(ver, d):
+        Path(d).mkdir(parents=True, exist_ok=True)
+        (Path(d) / "xuseek").mkdir()
+        (Path(d) / "xuseek" / "__init__.py").write_text("")
+
+    monkeypatch.setattr(versions, "extract", _extract)
     monkeypatch.setattr(brains, "_load_pool", lambda: POOL)
     monkeypatch.setattr(brains, "get_config", lambda: _Cfg(tmp_path))
     monkeypatch.setattr(agentops, "get_config", lambda: _Cfg(tmp_path))   # 实例目录落 tmp，别碰真 instances/
@@ -112,8 +115,8 @@ def test_instance_kernel_git_baseline(tmp_path, monkeypatch):
     改坏无法回滚）。机器只留锚、不代管之后的改动。"""
     def _extract(ver, d):
         Path(d).mkdir(parents=True, exist_ok=True)
-        (Path(d) / "xuseek.sh").write_text("#!/bin/sh\n")
         (Path(d) / "xuseek").mkdir()
+        (Path(d) / "xuseek" / "__init__.py").write_text("")
         (Path(d) / "xuseek" / "cli.py").write_text("# kernel\n")
 
     monkeypatch.setattr(versions, "extract", _extract)
@@ -169,7 +172,7 @@ def _mock_create_env(monkeypatch, tmp_path, taken={"beef"}):
     store = {}
     calls = []
     monkeypatch.setattr(agentops, "get_config", lambda: _Cfg(tmp_path))
-    monkeypatch.setattr(agentops, "_resolve_source_choice", lambda v: "v2.9.132")
+    monkeypatch.setattr(agentops, "_resolve_source_choice", lambda v: "v2.10.20")
     monkeypatch.setattr(agentops.dockerctl, "docker_available", lambda: (True, ""))
     monkeypatch.setattr(agentops.registry, "file_lock", contextlib.nullcontext)
     monkeypatch.setattr(agentops.registry, "get_agent", lambda aid: store.get(aid))

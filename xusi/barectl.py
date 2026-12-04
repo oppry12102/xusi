@@ -77,7 +77,8 @@ def spawn_agent(unit: str, source_dir: str, home: str, *,
                 version: str = "") -> None:
     """setsid supervisor 循环拉起内核（version 与 systemdctl 同：协议占位，忽略）。
 
-    环境注入 UV/PIP 镜像（与 systemdctl 同源），首启 venv 装包秒级。
+    每轮只跑 `serve`（首启物化世界，幂等）；退出后退避重试。环境注入
+    UV/PIP 镜像（与 systemdctl 同源，给大脑自装包用）。
     """
     if unit_state(unit) == "active":
         raise BareError(f"单元 {unit} 已在运行")
@@ -86,12 +87,14 @@ def spawn_agent(unit: str, source_dir: str, home: str, *,
     runf.write_text(json.dumps({"source_dir": source_dir, "home": home},
                                 ensure_ascii=False))
     url = os.environ.get("XUSI_UV_INDEX_URL", DEFAULT_UV_INDEX_URL)
-    # 内核 v2.10.12 起观察台移出内核（deploy/console 部署侧可选件）——身体恒为纯守护。
-    serve = "serve"
+    py = "/usr/bin/env python3"
+    src = shlex.quote(str(source_dir))
+    hm = shlex.quote(str(home))
     inner = (f"export UV_INDEX_URL={shlex.quote(url)} PIP_INDEX_URL={shlex.quote(url)}; "
+             f"cd {src}; "
              f"while true; do "
-             f"{shlex.quote(str(Path(source_dir) / 'xuseek.sh'))} --home {shlex.quote(home)} "
-             f"{serve}; sleep {_RESTART_GAP_S}; done")
+             f"{py} -m xuseek --home {hm} serve; "
+             f"sleep {_RESTART_GAP_S}; done")
     _run(f"setsid nohup sh -c {shlex.quote(inner)} >> {shlex.quote(str(logf))} 2>&1 & "
          f"echo $! > {shlex.quote(str(pidf))}")
 

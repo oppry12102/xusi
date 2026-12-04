@@ -6,13 +6,13 @@
      观察台已移出内核（无 HTTP 状态面）——运行中备份一律冻结快照，
      不再挑睡眠窗。
   2. 备份包 = meta.json + config.toml + data/ + workspace/。
-     排除：.venv/（重建）、xuseek/（重建）、__pycache__/*.pyc（缓存）、
+     排除：.venv/（大脑自己的环境缓存，重建）、xuseek/（重建）、__pycache__/*.pyc（缓存）、
      webui_tokens.json（agent 自己的凭证文件，恢复后由 agent 自行重建）。
   3. backend 解耦：LocalBackend 是当前实现，第三方可 drop-in 实现 S3Backend 等。
   4. 跨主机：备份包自描述（meta 含 source_version / brains 等），
      在另一台装了 xuseek versions 的机器上 `xusi restore` 即可起。
   5. 恢复流程：解压 → 从 versions 重建私有 xuseek 副本 → 写注册表 → 启动
-     （.venv 由 xuseek.sh 首次启动自建，无需打包）。
+     （serve 首启幂等补缺；内核不建 venv，.venv 无需打包）。
 """
 from __future__ import annotations
 
@@ -444,7 +444,7 @@ def restore(backup_path: Path, *, new_id: str | None = None,
 
     # 3. 从 versions 重建 xuseek 副本（除非包内带）
     src_dir = versions.kernel_dir(home)
-    if not (src_dir / "xuseek.sh").exists():
+    if not (src_dir / "xuseek" / "__init__.py").is_file():
         sv = meta.get("source_version") or ""
         if not sv:
             shutil.rmtree(home, ignore_errors=True)

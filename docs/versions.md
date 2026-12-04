@@ -37,8 +37,8 @@ zip -r /path/to/xusi/versions/xuseek-v2-v2.3.0.zip . \
 
 ## 包内结构（两种都认）
 
-- 源码根（含 `xuseek.sh`）直接在压缩包根部；或
-- 包在唯一的一级子目录里（如 `xuseek-v2/xuseek.sh`）。
+- 源码根（含 `xuseek/__init__.py`）直接在压缩包根部；或
+- 包在唯一的一级子目录里（如 `xuseek-v2/xuseek/__init__.py`）。
 
 `.venv` / `.git` / `__pycache__` / `*.pyc` 成员解压时自动跳过；
 绝对路径、`..`、符号链接成员一律不落地（防 zip-slip）。
@@ -46,8 +46,9 @@ zip -r /path/to/xusi/versions/xuseek-v2-v2.3.0.zip . \
 ## 语义
 
 - **versions/ 是 xuseek-v2 源码的唯一事实源**：新建 agent 一律从这里解压版本包。
-- **缺省（不选版本）→ 本仓库最新版**：源码解压到 `instances/<id>/xuseek-v2/`，
-  每实例一份私有副本（首次启动各自构建 `.venv`）——实例目录自洽，**可单独迁移**
+- **缺省（不选版本）→ 本仓库最新版**：源码解压到 `instances/<id>/xuseek/`，
+  每实例一份私有副本（内核零第三方依赖，不建 `.venv`；解释器由部署提供）——
+  实例目录自洽，**可单独迁移**
   （整个 `instances/<id>/` 拷走即可）；实例之间互不影响，不同 agent 可跑不同版本。
   删除 agent 时副本随实例目录一起进 `.trash`。实际版本记入注册表，创建后不可改。
 - **显式版本** → 用该版本（同样是私有副本）。

@@ -6,6 +6,7 @@ Restart=always，掉电/崩溃/误杀自动拉起，manager 重启后按期望�
 from __future__ import annotations
 
 import os
+import shlex
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -13,8 +14,8 @@ from typing import Any
 MANAGER_UNIT = "xusi.service"
 
 # 默认 PyPI 镜像：本机直连 pypi.org 不可达（DNS 通但 TCP/TLS 握手挂死），
-# xuseek.sh 首次 serve 自愈安装依赖时会卡在网络层分钟级。spawn 时经
-# systemd-run --setenv 注入——保证新建 agent 的 venv 装包秒级完成。
+# 大脑 `pip install --user` 自装依赖时会卡在网络层分钟级。spawn 时经
+# systemd-run --setenv 注入（内核自己不装包，只给大脑工具环境用）。
 # 覆盖：env XUSI_UV_INDEX_URL（也同步设 PIP_INDEX_URL 兜底 pip 回落路径）。
 # 设空串 = 关镜像，回退到 pypi.org（不保证可达）。
 DEFAULT_UV_INDEX_URL = "https://pypi.tuna.tsinghua.edu.cn/simple"
@@ -39,14 +40,16 @@ def spawn_agent(unit: str, source_dir: str, home: str, *,
                 version: str = "") -> None:
     """以瞬态单元拉起一个 agent（Restart=always → 崩溃自动重启）。
 
-    version：Runtime 协议对齐项（dockerctl 用它拼镜像 tag）；systemd 用来判
-    内核是否带 sd_notify（≥ 2.10.0 才启用 WatchdogSec）。
+    version：Runtime 协议对齐项（dockerctl 用它拼镜像 tag）；systemd 用它判
+    内核是否支持 sd_notify 门控（当前创建地板 ≥2.10.20 恒有）。
     TimeoutStopSec=20 > xuseek daemon 的 10s 优雅停窗，保证轮边界落盘后再退。
     PyPI 镜像经 --setenv 注入（大脑自装依赖用，见 DEFAULT_UV_INDEX_URL）。
     看门狗 = systemd 原生 `WatchdogSec`：daemon 发 sd_notify 心跳，超时无心跳
     即由 systemd 杀掉并按 Restart 拉起；内核不再自带 stall timer/脚本。
+
+    启动路径 = 一个显式动作（内核契约 v2.10.20）：cwd=源码根、`exec serve`；
+    serve 首启物化世界（幂等），配置错误按 78 交 OS。
     """
-    import os
     if unit_state(unit) == "active":
         raise SystemdError(f"单元 {unit} 已在运行")
     url = os.environ.get("XUSI_UV_INDEX_URL", DEFAULT_UV_INDEX_URL)
@@ -56,11 +59,12 @@ def spawn_agent(unit: str, source_dir: str, home: str, *,
         "-p", "Restart=always",
         "-p", "RestartSec=5",
         "-p", "TimeoutStopSec=20",
+        "-p", "RestartPreventExitStatus=78",
     ]
-    # sd_notify 心跳只有内核 ≥ 2.10.0 会发；老内核配 WatchdogSec 会被周期性
-    # 误杀，所以按实例版本有条件启用。
+    # sd_notify 心跳只有内核 ≥ 2.10.0 会发；更老的内核配 WatchdogSec 会被
+    # 周期性误杀。创建地板已 ≥2.10.20，保留版本门只为不误伤存量。
     try:
-        _v = tuple(int(x) for x in (version or "").split(".")[:3])
+        _v = tuple(int(x) for x in (version or "").lstrip("vV").split(".")[:3])
     except ValueError:
         _v = ()
     if len(_v) == 3 and _v >= (2, 10, 0):
@@ -68,9 +72,12 @@ def spawn_agent(unit: str, source_dir: str, home: str, *,
                 "-p", "WatchdogSec=1800"]
     if url:
         cmd += ["--setenv", f"UV_INDEX_URL={url}", "--setenv", f"PIP_INDEX_URL={url}"]
-    cmd += [f"{source_dir}/xuseek.sh", "--home", home]
-    # 内核 v2.10.12 起观察台移出内核（deploy/console 部署侧可选件）——身体恒为纯守护。
-    cmd += ["serve"]
+    py = "/usr/bin/env python3"
+    inner = (
+        f"cd {shlex.quote(str(source_dir))} && "
+        f"exec {py} -m xuseek --home {shlex.quote(str(home))} serve"
+    )
+    cmd += ["--", "/bin/sh", "-c", inner]
     _run(cmd)
     stall_timer_remove(unit)   # 清旧版内核遗留的呼吸看门狗 timer（幂等）
 

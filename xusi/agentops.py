@@ -11,12 +11,13 @@ manager 与 agent 之间只有**一条写**通道——管理邮箱（内核 v2.
 - 会话索引读磁盘 facts.db 的 session_end 行（sessions）。
 内核 v2.10.12 起观察台移出内核——xusi 不再走 agent HTTP、不签发观察 token。
 
-其余界面全部取消：不调 xuseek CLI（init/token/capabilities）、
-不再渲染（重写）config.toml（创建时渲染一次出生配置，此后归 agent 自治）、
-不反代。
+其余界面全部取消：管理面进程不 import 内核、不反代；创建时只渲染一次出生
+config.toml（此后归 agent 自治）。部署适配器按内核公开契约执行两个动作：
+唯一运行动词 `serve`——首启在单写者锁内物化世界（幂等）；xusi 自己不写
+workspace。
 
 进程与信号不是"通信"——它是管理面不可削减的宿主职责：
-spawn `xuseek.sh serve` / stop / SIGSTOP / SIGCONT / 日志。**双运行时**：
+spawn `python3 -m xuseek serve` / stop / SIGSTOP / SIGCONT / 日志。**双运行时**：
 注册表 runtime 字段（systemd 默认 / docker 容器）经 _rt() 分派到
 systemdctl.py 或 dockerctl.py（Runtime 协议，函数形状对齐）——其余
 代码不感知进程载体。
@@ -150,7 +151,7 @@ def _source_for(agent: dict) -> Path:
     （创建时从版本仓库解压，实例间完全隔离，可各跑各的版本）。"""
     ver = str(agent.get("source_version") or "").strip()
     p = versions.kernel_dir(_home(agent))
-    if not (p / "xuseek.sh").exists():
+    if not (p / "xuseek" / "__init__.py").is_file():
         raise AgentError(
             f"agent {agent['id']} 的私有源码副本缺失：{p}（版本 {ver}）。"
             f"实例目录可能被改动——可从版本仓库重新解压到该路径，或停机重建")
@@ -541,8 +542,8 @@ def create_agent(name: str, mission: str, brain_list: list[str], *,
     # rt 感知验收窗（docker 档 360s）。
     # 失败路径同样回滚——「锁外等价」含失败语义，否则验收不过的 agent 会以
     # desired=running 赖在注册表里，靠 reconcile 反复拉起一个起不来的单元。
-    # 例外：验收超时但单元仍在跑 = 首启装依赖慢于验收窗——再等一轮，别把
-    # 能起来的 agent 误销毁；单元已死（spawn 失败/崩溃循环）才立即回滚。
+    # 例外：验收超时但单元仍在跑 = 首启镜像构建/初始化慢于验收窗——再等一轮，
+    # 别把能起来的 agent 误销毁；单元已死（spawn 失败/崩溃循环）才立即回滚。
     try:
         spawn_and_verify(rec)
     except Exception as e:
@@ -570,7 +571,7 @@ def _init_workspace(rec: dict, src_ver: str, roots: list | None = None,
     - 渲染 config.toml（含所选大脑与 key、出生供给 [provision]）——出生配置，
       唯一一次。**不往 workspace/ 写任何文件**：使命 / 身份 / 根凭据由内核首启
       物化（playbook/初心.md、地址簿 peers.json——号与根都在簿里），其余 workspace
-      内容也归内核启动时自建
+      内容也归内核首启自建
 
     失败抛 AgentError，由 create_agent 的统一 try/except 回滚（home 仍可能存在，
     rollback 把它挪进 .trash）。"""
@@ -585,40 +586,8 @@ def _init_workspace(rec: dict, src_ver: str, roots: list | None = None,
                               #  xuseek2 docs/proposal-id-as-identity.md）
                               roots=roots, extra_config=extra_config,
                               display_timezone=rec.get("timezone") or None)
-    # 运行时归 OS/镜像：systemd/bare 由平台在实例私有目录备一份 venv（内核
-    # launcher 只选解释器，不建环境、不装包）；docker 由镜像提供主依赖，跳过。
-    _ensure_runtime_venv(src, rec.get("runtime") or "systemd")
-
-
-def _ensure_runtime_venv(src: Path, runtime: str) -> None:
-    """systemd/bare 实例的 python 运行时（平台供给，非内核职责）。
-
-    已有可用 `.venv` 直接复用（存量实例/升级不动它）；没有则建 venv 并
-    `pip install <src>`（装主依赖）。docker 运行时跳过——镜像里有环境。
-    失败大声抛 AgentError（创建回滚），不把缺依赖的实例留在注册表。"""
-    if runtime not in ("systemd", "bare"):
-        return
-    py = src / ".venv" / "bin" / "python"
-    if py.exists():
-        return
-    import venv as _venv
-    try:
-        _venv.EnvBuilder(with_pip=True).create(src / ".venv")
-    except Exception as e:
-        raise AgentError(f"实例运行时环境创建失败（{src}/.venv）：{e}") from e
-    pip = src / ".venv" / "bin" / "pip"
-    env = dict(os.environ)
-    try:
-        from . import systemdctl as _sctl
-        env.setdefault("PIP_INDEX_URL", get_config().docker_pip_index
-                       or _sctl.DEFAULT_UV_INDEX_URL)
-    except Exception:
-        pass
-    r = subprocess.run([str(pip), "install", "--quiet", "--disable-pip-version-check", str(src)],
-                       capture_output=True, text=True, timeout=900, env=env)
-    if r.returncode != 0:
-        tail = (r.stderr or r.stdout or "").strip().splitlines()[-5:]
-        raise AgentError(f"实例主依赖安装失败（{src}/.venv）：{' / '.join(tail)}")
+    # 运行时归 OS/镜像：内核零第三方依赖，不建 venv、不装包、不发现环境。
+    # 解释器由部署适配器（systemd/bare/docker）在拉起命令里给。
 
 
 def _git_baseline(src: Path, ver: str) -> None:
@@ -651,8 +620,7 @@ def spawn_and_verify(rec: dict) -> None:
 
 # 启动验收窗（rt 感知，显式传值优先——reconcile 用 60s 短窗）：
 _WAIT_SYSTEMD = 90.0     # systemd 拉起即进程在：90s 足够区分「慢」与「起不来」
-_WAIT_DOCKER = 360.0     # docker 首启自建 venv 现装依赖（实测 6~51s，冷缓存/
-                         # 弱网更久）留足余量
+_WAIT_DOCKER = 360.0     # docker 首启可能现构建镜像（冷缓存/弱网更久）留足余量
 
 
 def _wait_ready(agent: dict, timeout: float | None = None, *, rt=None) -> None:
@@ -864,8 +832,9 @@ def kernel_diff(home: Path, ver: str) -> tuple[list[str], int, int, int]:
                 continue
             in_zip[n] = info.CRC
     prefix = ""
-    if "xuseek.sh" not in in_zip:                       # 源码根在一级子目录里
-        cand = {n.split("/", 1)[0] for n in in_zip if n.endswith("/xuseek.sh")}
+    _marker = "xuseek/__init__.py"
+    if _marker not in in_zip:                           # 源码根在一级子目录里
+        cand = {n.split("/", 1)[0] for n in in_zip if n.endswith("/" + _marker)}
         if len(cand) != 1:
             return [f"zip 结构异常（定位不到源码根）：{zp.name}"], 0, 0, 0
         prefix = cand.pop() + "/"
@@ -1052,16 +1021,12 @@ def patch_agent(agent_id: str, changes: dict, *, apply_restart: bool = False) ->
                 ok, hint = dockerctl.docker_available()
                 if not ok:
                     raise AgentError(f"docker 不可用：{hint}")
-                # 入口件随内核版本：<2.10.1 用镜像根 shim，≥2.10.1 用实例
-                # xuseek.sh（compose 由管理面渲染 entrypoint）。文件缺失只可能
-                # 是实例目录被改动，仍做防御性检查。
+                # 源码根判据 = xuseek/__init__.py（无入口脚本/执行位依赖）。
                 _src = versions.kernel_dir(Path(_home(agent)))
-                _new = versions.at_least(str(agent.get("source_version") or ""), "2.10.1")
-                _need = "xuseek.sh" if _new else "docker-entrypoint.sh"
-                if not (_src / _need).is_file():
+                if not (_src / "xuseek" / "__init__.py").is_file():
                     raise AgentError(
-                        f"实例内核副本不含入口件 {_need}（实例目录被改动？）"
-                        "——请从版本仓库重新解压或重建实例")
+                        f"实例内核副本不完整（{_src} 缺 xuseek/__init__.py，"
+                        "实例目录被改动？）——请从版本仓库重新解压或重建实例")
             runtime_new = rt_new
 
     # 大脑段手术（最易失败）——此刻入参校验已全部通过，失败时其余字段一律
@@ -1080,11 +1045,8 @@ def patch_agent(agent_id: str, changes: dict, *, apply_restart: bool = False) ->
         registry.update_agent(agent_id, {"timezone": tz_new})
     # runtime 载体动作（校验全过才开始动载体）：旧载体防御性清理（幂等）——
     # docker → compose down 回收容器防残留占端口；涉 docker 一侧顺手清
-    # compose 渲染目录（spawn 会重渲染）。实例目录不做任何 venv 预处理：
-    # 内核 v2.7.38 起两种运行时同用实例目录里那条 .venv，解释器失配由
-    # 首启自愈原地重建（docs/agent-lifecycle.md §2）——c65dd09 的「切到
-    # docker 删宿主真 venv」保护已随软链时代退役，删了反而毁掉可直接
-    # 平移的环境缓存。
+    # compose 渲染目录（spawn 会重渲染）。实例目录不碰任何环境目录：
+    # 内核不建 venv、不装包、不发现环境；.venv 若存在只是大脑自己的缓存。
     if runtime_new is not None:
         unit = _unit(agent)
         rt = _rt(agent)

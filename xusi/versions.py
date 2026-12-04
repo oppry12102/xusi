@@ -3,14 +3,14 @@ versions/ 是 xuseek 源码的**唯一事实源**（每 agent 一份实例私有
 
 约定：文件名 xuseek-v<版本号>.zip（**统称 xuseek，前缀永久不变**——版本升级
 不改包名前缀，如 xuseek-v2.8.48.zip）。历史前缀 xuseek2- / xuseek-v2-
-只读兼容（存量包）。包内是源码根
-（xuseek.sh 所在目录）——在压缩包根部、或包在唯一的一级子目录里都认。
+只读兼容（存量包）。包内是源码根（含 xuseek/__init__.py 的目录）——在压缩包
+根部、或包在唯一的一级子目录里都认。
 
 选定版本后解压一份**实例私有副本**到 instances/<id>/xuseek/：实例之间
 互不影响，实例目录自洽、可单独迁移。
 
 解压是防御式的：绝对路径 / .. / 符号链接成员一律跳过（防 zip-slip），
-.venv / .git / __pycache__ / *.pyc 不落地，xuseek.sh 强制可执行。
+.venv / .git / __pycache__ / *.pyc 不落地。
 """
 from __future__ import annotations
 
@@ -37,18 +37,15 @@ _LEGACY_SRC_DIR = "xuseek-v2"   # 迁移前存量实例的旧目录名（只读�
 # 镜像构建门禁（详见 docs/kernel-v279-upstream-feedback.md）。
 KERNEL_FLOOR = "2.7.80"
 
-# 创建地板（2026-12-02）：经管理面**新建**的 agent 只支持 ≥ 此版本的内核——
-# 出生供给（使命 / 身份号 / 根凭据）写进 config [provision]，由内核首启物化成
-# 世界里的文件；管理面不再往 workspace/ 直写任何东西（v2.9.104 起物化齐备）。
-# 且新 agent 身体恒为纯守护（观察台已移出内核 v2.10.12）——观察由
-# 管理面读 data/ 落盘文件承担。钉 2.10.1：收信口进 serve 进程内（2.9.132）；
-# 进程生命/挂死判定归 OS——worker_ctl 服务模式/pidfile/probe/stall 看门狗/
-# venv 自愈全部退役，systemd 用 WatchdogSec + sd_notify，容器用 restart；
-# 启动验收标记 = data/serve_ready.json；容器入口由部署垫片
-# deploy/container/entrypoint.sh 备可写 venv 后 exec 实例 launcher（2.10.1）。
-# 与 KERNEL_FLOOR 分开：升级目标/备份恢复仍用旧地板（备份包自带 workspace，
-# 不需要物化）。
-CREATE_FLOOR = "2.10.1"
+# 创建地板（2026-12-04）：经管理面**新建**的 agent 只支持 ≥ 此版本的内核——
+# v2.10.19 起只有一个运行动词：`serve`/`run` 首启在单写者锁内物化目录/初心/
+# 地址簿/种子（幂等），config.toml 是部署面。部署适配器只执行 serve，不再有
+# init 前置步。出生供给仍写 config [provision]，由内核首启物化成世界里的文件
+# ——管理面不往 workspace/ 直写任何东西。v2.10.20 起含注销路径/detach 组/
+# 耳故障可见等评审修复；新建地板 = 2.10.20（v2.10.15–.18 仍要求先 init，且
+# 适配器已不带该步）。
+# 与 KERNEL_FLOOR 分开：升级/备份恢复仍用旧地板（备份包自带 workspace）。
+CREATE_FLOOR = "2.10.20"
 
 _ZIP_RE = re.compile(r"^(?:xuseek|xuseek2|xuseek-v2)-(?P<v>[A-Za-z0-9][A-Za-z0-9._-]*)\.zip$")
 _VER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -185,7 +182,7 @@ def extract(version: str, dest: Path) -> Path:
 
 
 def _unzip(zp: Path, into: Path) -> Path:
-    """安全解压到 into，返回 xuseek.sh 所在的源码根目录。"""
+    """安全解压到 into，返回源码根目录（含 xuseek/__init__.py）。"""
     try:
         zf = zipfile.ZipFile(zp)
     except zipfile.BadZipFile as e:
@@ -208,19 +205,21 @@ def _unzip(zp: Path, into: Path) -> Path:
             mode = info.external_attr >> 16 & 0o777
             if mode:
                 os.chmod(target, mode)
-    root = _locate_root(into)
-    sh = root / "xuseek.sh"
-    sh.chmod(sh.stat().st_mode | 0o111)   # 无条件保证可执行（ExecStart 直接跑它）
-    return root
+    return _locate_root(into)
+
+
+def _is_source_root(p: Path) -> bool:
+    """源码根判据 = 含 xuseek/__init__.py（与入口脚本/执行位无关）。"""
+    return (p / "xuseek" / "__init__.py").is_file()
 
 
 def _locate_root(base: Path) -> Path:
-    """源码根 = 含 xuseek.sh 的目录：压缩包根部，或任一一级子目录。"""
-    if (base / "xuseek.sh").exists():
+    """源码根 = 含 xuseek/__init__.py 的目录：包根，或任一一级子目录。"""
+    if _is_source_root(base):
         return base
     for p in sorted(base.iterdir()):
-        if p.is_dir() and (p / "xuseek.sh").exists():
+        if p.is_dir() and _is_source_root(p):
             return p
     raise VersionError(
-        f"压缩包里找不到 xuseek.sh（应打包 xuseek 源码根目录；"
+        f"压缩包里找不到 xuseek/__init__.py（应打包内核源码根目录；"
         f"打包方法见 docs/versions.md）")

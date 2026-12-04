@@ -8,18 +8,18 @@ main_stopped / kill_signal / reset_failed / journal_tail。
 管理面渲染在 instances/.compose/<unit>/compose.yaml —— 实例根（/data 挂载）
 之外的兄弟目录，容器内大脑看不到也改不到；spawn 每次重渲染，路径/端口/
 镜像 tag 恒与注册表一致。镜像与实例内容解耦（跑的是实例目录自己的
-xuseek.sh，launcher/源码全随实例目录）；≥2.10.1 的内核镜像带部署垫片
-（deploy/container/entrypoint.sh，首启备可写 venv 后 exec 实例 launcher），
-更老的内核镜像沿用自带入口。fleet 同版本共享一个 tag（xuseek:<version>），
-同版本第二个实例起免构建。容器是可弃的一次性运行时，实例状态全在
-bind mount（见内核 DOCKER.md 与 docs/agent-lifecycle.md）。
+xuseek/ 源码）；镜像入口 = tini + `python3 -m xuseek`，部署渲染
+working_dir=源码根、XUSEEK_HOME=/data；serve 首启物化世界。
+fleet 同版本共享一个 tag（xuseek:<version>），同版本第二个实例起免构建。
+容器是可弃的一次性运行时，实例状态全在 bind mount（见内核 DOCKER.md 与
+docs/agent-lifecycle.md）。
 
 信号路径（main_stopped/kill_signal）走 docker exec 在容器内完成——管理面是
 普通用户（systemd --user），对宿主 root 的容器进程发不了信号；docker exec
 以容器内 root 身份行动，与 systemd 模式同样只作用于 daemon 主进程
 （不用 docker pause——那会连大脑自起的服务一起冻，语义不一致）。
 
-daemon 主进程定位：xuseek.sh 以 `exec python -m xuseek …` 启动 daemon，
+daemon 主进程定位：容器入口 exec `python3 -m xuseek …` 启动 daemon，
 容器内 pgrep -f 匹配该 cmdline（镜像自带 procps）。误匹配概率极低，最坏
 后果只是冻错进程，与 systemd 侧「杀错 PID」同类风险。
 
@@ -168,10 +168,11 @@ def _render_compose(unit: str, source_dir: Path, home: Path,
     ⑤ 缺省铺好 + sysctl.d 持久化，host 网络下全队生效）。
     **HOME=/data**：HOME 钉 /data 让大脑工具的缓存落 bind mount（/data/.cache），
     裸 user 起容器时镜像 /etc/passwd 无此 uid → Docker 落 HOME=/ 的坑不再回来。
-    运行时由镜像提供（内核 launcher 不建 venv、不装包）。容器入口由本函数
-    按实例源码路径显式渲染（entrypoint = tini + <home>/<src>/xuseek.sh），
-    内核不做布局嗅探。healthcheck start_period 300s 给镜像/首次启动留余量
-    （wait_health 的 docker 档 360s 同口径）。"""
+    运行时由镜像提供（内核不建 venv、不装包、不发现环境）。容器入口归部署：
+    镜像 ENTRYPOINT = tini + `python3 -m xuseek`；本函数显式渲染 working_dir
+    = 实例内源码路径（cwd=源码根）与 XUSEEK_HOME=/data（实例根）。启动前由
+    spawn_agent 直接 up serve；首启物化在身体锁内完成（v2.10.20）。
+    healthcheck start_period 300s 给镜像/首次启动留余量。"""
     from .config import get_config
     cfg = get_config()
     pip_index = cfg.docker_pip_index
@@ -193,23 +194,13 @@ def _render_compose(unit: str, source_dir: Path, home: Path,
     # （serve_ready）判定，故不配 healthcheck；进程死由 restart 拉起。
     command = '["serve"]'
     healthcheck = ""
-    # 容器入口 = 实例自己的 launcher（内核不做布局嗅探；legacy xuseek-v2 同式）。
-    # 部署垫片（备 --system-site-packages venv）只在 ≥2.10.1 镜像里有；
-    # 旧镜像沿用镜像自带入口（旧根 shim / 固定 launcher），故按版本渲染。
+    # 源码根（容器内路径）= 实例根挂载点 /data + source_dir 相对实例根的路径。
+    # cwd 必须在这里，`python3 -m xuseek` 才 import 得到实例自己的内核副本。
     try:
         _rel = Path(source_dir).resolve().relative_to(Path(home).resolve()).as_posix()
     except ValueError:
         _rel = "xuseek"
-    launcher = f"/data/{_rel}/xuseek.sh"
-    entry_line = ""
-    try:
-        from . import versions as _ver
-        if _ver.at_least(version or "", "2.10.1"):
-            entry_line = ('    entrypoint: ["tini", "--", '
-                          '"/app/deploy/container/entrypoint.sh", '
-                          + _yq(launcher) + "]\n")
-    except Exception:
-        pass
+    workdir = f"/data/{_rel}"
     # 本地共享（localshare.py）：同机同用户的容器智能体共用一个目录，容器里
     # 挂在 /data/share——与世界根并排、在它外面（内核工具对绝对路径无沙箱，
     # 零内核改动）。共享目录不在、或实例侧挂载点处已有实例自己的内容 →
@@ -245,12 +236,14 @@ services:
     user: {_yq(cfg.docker_user)}
     volumes:
       - {_yq(f"{home}:/data")}
-{share_vol}    environment:
+{share_vol}    working_dir: {_yq(workdir)}
+    environment:
       TZ: {_yq(tz)}
       HOME: "/data"
+      XUSEEK_HOME: "/data"
 {index_env}    restart: unless-stopped
     stop_grace_period: 30s
-{entry_line}    command: {command}
+    command: {command}
 {healthcheck}    logging:
       driver: json-file
       options:
@@ -290,15 +283,15 @@ def spawn_agent(unit: str, source_dir: str, home: str, *,
 
     构建参数（PIP_INDEX/APT_MIRROR/XUSEEK_EXTRAS）直接渲染进 compose 文件，
     不走 CLI 传参——文件自足可审计。构建在 compose up 之前同步完成，不挤占
-    startup 验收窗（docker 档 360s，首启自建 venv 也在窗内）。
+    startup 验收窗（docker 档 360s，首启可能现构建镜像）。
     """
     ok, hint = docker_available()
     if not ok:
         raise DockerError(f"docker 不可用：{hint}")
     src = Path(source_dir)
-    if not (src / "xuseek.sh").is_file():
+    if not (src / "xuseek" / "__init__.py").is_file():
         raise DockerError(
-            f"实例内核副本不含 xuseek.sh（{src}——实例目录被改动？）："
+            f"实例内核副本不含 xuseek/__init__.py（{src}——实例目录被改动？）："
             f"请从版本仓库重新解压或重建实例")
     state = unit_state(unit)
     if state in ("active", "activating"):
@@ -343,6 +336,7 @@ def spawn_agent(unit: str, source_dir: str, home: str, *,
             out = ((e.stdout or "") + (e.stderr or "")).strip().splitlines()
             raise DockerError(
                 f"镜像构建失败：{tag}（输出尾部：\n" + "\n".join(out[-30:]))
+    # 部署契约（v2.10.20）：只有一个动作——up serve；首启物化在身体锁内完成。
     _run(_compose_args(unit) + ["up", "-d"], timeout=120)
 
 
@@ -432,13 +426,13 @@ def restart(unit: str) -> None:
 def _daemon_pid(unit: str) -> int | None:
     """容器内 xuseek daemon 进程的容器 PID（pgrep 匹配 cmdline；镜像带 procps）。
 
-    xuseek.sh 以 `exec "$VENV/bin/python" -m xuseek "$@"` 启动 daemon——
+    容器入口以 `exec python3 -m xuseek serve` 启动 daemon——
     匹配 "-m xuseek serve"。容器未运行/daemon 未起 → None（吞 DockerError）。
     """
     try:
         r = subprocess.run(
             # 模式不能以 "-" 开头（pgrep 会当选项解析）——用 python.* 前缀锚住
-            # daemon 的 cmdline（/data/xuseek/.venv/bin/python -m xuseek serve …）
+            # daemon 的 cmdline（/usr/local/bin/python3 -m xuseek serve …）
             ["docker", "exec", unit, "pgrep", "-f", "python.*-m xuseek serve"],
             capture_output=True, text=True, timeout=15)
     except (subprocess.TimeoutExpired, OSError):
