@@ -994,7 +994,7 @@ function renderCards(list) {
       <div class="row">
         <span>自动重启 <b>${(a.process || {}).auto_restarts ?? 0}</b></span>
         <span>在线 ${fmtDur((a.process || {}).active_since)}</span>
-        <span>xuseek ${esc(a.source_version)}</span>
+        <span>xuseek ${esc(a.source_version_observed || a.source_version)}</span>
       </div>
       <div class="acts">${acts.join("")}</div>
     </div>`;
@@ -1360,7 +1360,7 @@ async function loadDetailSingle(forceTab) {
           <b>进程单元</b><span>${s.process?.active}/${esc(s.process?.sub || "")} · 自动重启 ${s.process?.auto_restarts ?? 0} · 在线 ${fmtDur(s.process?.active_since)}</span>
           <b>呼吸</b><span>${daemonRowHtml(s)}</span>
           <b>大脑</b><span>${(s.brains || []).map(esc).join(" → ")}</span>
-          <b>源码</b><span>xuseek ${esc(s.source_version)}（实例私有副本）</span>
+          <b>源码</b><span>xuseek ${esc(s.source_version_observed || s.source_version)}（实例私有副本）</span>
           <b>使命</b><span>${esc(s.mission)}</span>
           ${s.note ? `<b>备注</b><span>${esc(s.note)}</span>` : ""}
           ${rootsRow}
@@ -1386,7 +1386,7 @@ async function loadDetailSingle(forceTab) {
           <b>${(s.runtime || "systemd") === "docker" ? "容器" : "进程单元"}</b><span>${s.process?.active}/${esc(s.process?.sub || "")} · 自动重启 ${s.process?.auto_restarts ?? 0} · 在线 ${fmtDur(s.process?.active_since)}</span>
           <b>呼吸</b><span>${daemonRowHtml(s)}</span>
           <b>大脑</b><span>${(s.brains || []).map(esc).join(" → ")}</span>
-          <b>源码</b><span>xuseek ${esc(s.source_version)}（实例私有副本）</span>
+          <b>源码</b><span>xuseek ${esc(s.source_version_observed || s.source_version)}（实例私有副本）</span>
           <b>使命</b><span>${esc(s.mission)}</span>
           ${s.note ? `<b>备注</b><span>${esc(s.note)}</span>` : ""}
           ${rootsRow}

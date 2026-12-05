@@ -880,16 +880,22 @@ def upgrade_kernel(agent_id: str, version: str = "", force: bool = False) -> dic
                 "upgraded": False, "diff": [],
                 "note": f"内核副本目录不存在（{src}）——极老结构实例，进程载体的镜像"
                         f"早于内核副本机制；重启会起不来。先人工核内径再动"}
-    cur = str(agent.get("source_version") or "").strip()
+    # 盘上版本优先：智能体自主升级只换自己实例的副本，注册表可能还停在
+    # 创建时。判「已是目标版」与自改 diff 都必须以盘上为准。
+    cur = _observed_source_version(home) or str(agent.get("source_version") or "").strip()
     new = (version or "").strip() or (versions.list_versions() or [{}])[0].get("version", "")
     if not new:
         raise AgentError(f"版本仓库为空——先投放 zip（{versions.repo_dir()}，见 docs/versions.md）")
     if not versions.at_least(new, versions.KERNEL_FLOOR):
         raise AgentError(f"目标版本 {new} 过旧（内核地板 {versions.KERNEL_FLOOR}）")
-    if cur and versions.at_least(new, cur) and new == cur:
+    # 同一版本的写法可能一边带 v 一边不带（仓库 v2.10.29 / 盘上 2.10.29）：
+    # 按数字核心判等，不能直接比字符串。
+    if cur and versions.numeric_core(cur) and \
+            versions.numeric_core(cur) == versions.numeric_core(new):
         raise AgentError(f"已是 {cur}，无需升级")
-    diff, n_missing, n_extra, n_changed = kernel_diff(home, cur) if cur \
-        else (["（注册表无 source_version，无法自改检查）"], 0, 0, 0)
+    cur_repo = versions.resolve(cur) if cur else ""
+    diff, n_missing, n_extra, n_changed = kernel_diff(home, cur_repo) if cur_repo \
+        else (["（盘上与注册表都读不到 source_version，无法自改检查）"], 0, 0, 0)
     # 放行判据 = 差异只有「仅包内有」（副本缺文件，换副本=补缺）；只要树里
     # 有一件包外之物或一处不同，就是自改/堆放——不 force 不动。
     touches = n_extra + n_changed
@@ -1156,7 +1162,10 @@ def status(agent_id: str, *, mask_roots: bool = False) -> dict:
         "brains": agent["brains"],
         "budgets": agent.get("budgets", {}),
         "note": agent.get("note", ""),
+        # source_version = 注册表簿记（创建/上次 xusi 升级）；智能体自主升级
+        # 只改自己实例的源码副本，不回写注册表。展示/判版本以实例盘上为准。
         "source_version": agent.get("source_version", ""),
+        "source_version_observed": _observed_source_version(_home(agent)),
         "access_token": at_meta,
         "roots": roots,
         "desired_state": agent.get("desired_state", "running"),
@@ -1294,14 +1303,7 @@ def _observe_files(agent: dict, what: str, limit: int) -> Any:
         except OSError:
             return {"exists": False, "bytes": 0}
 
-    version = ""
-    try:
-        m = re.search(r'^version\s*=\s*"([^"]+)"',
-                      (versions.kernel_dir(home) / "pyproject.toml").read_text(
-                          encoding="utf-8"), re.M)
-        version = m.group(1) if m else ""
-    except OSError:
-        pass
+    version = _observed_source_version(home)
     brain_default, brains_ok = "", []
     try:
         conf = tomllib.loads((home / "config.toml").read_text(encoding="utf-8"))
@@ -1382,20 +1384,29 @@ def boot(agent_id: str) -> dict:
 
 # ── 投信 / 收信（唯一的写通道）──────────────────────────────────────
 
-def _kernel_version(home: Path) -> tuple[int, ...] | None:
-    """实例内核版本号：私有副本 pyproject.toml 的 version = "X.Y.Z"，解析成
-    整数元组便于比较。读不到/解析不了返回 None——调用方走保守路径
-    （保持旧行为），不为未知布局发明新语义。"""
+def _observed_source_version(home: Path) -> str:
+    """实例内核副本自己声明的版本（pyproject.toml version 原样，如 "2.10.29"）。
+
+    这是「盘上实际是什么」的事实源；注册表 source_version 只是创建/上次 xusi
+    升级的簿记——智能体自主升级不会回写注册表。读不到/坏 → ""（调用方回退）。"""
     try:
         text = (versions.kernel_dir(home) / "pyproject.toml").read_text(
             encoding="utf-8")
     except OSError:
-        return None
-    m = re.search(r'^version\s*=\s*"([\d.]+)"', text, re.M)
-    if not m:
+        return ""
+    m = re.search(r'^version\s*=\s*"([^"]+)"', text, re.M)
+    return m.group(1) if m else ""
+
+
+def _kernel_version(home: Path) -> tuple[int, ...] | None:
+    """实例内核版本号：盘上版本（_observed_source_version）解析成整数元组
+    便于比较。读不到/解析不了返回 None——调用方走保守路径（保持旧行为），
+    不为未知布局发明新语义。"""
+    v = _observed_source_version(home)
+    if not v:
         return None
     try:
-        return tuple(int(x) for x in m.group(1).rstrip(".").split("."))
+        return tuple(int(x) for x in v.rstrip(".").split("."))
     except ValueError:
         return None
 

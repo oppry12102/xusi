@@ -137,6 +137,28 @@ def kernel_dir(home: Path) -> Path:
     return home / SRC_DIR_NAME
 
 
+def resolve(version: str) -> str:
+    """把任意写法的版本号解析成仓库里的版本名（'2.10.29' → 'v2.10.29'）。
+
+    仓库文件名长期带 v 前缀、实例 pyproject 不带——只按字符串比会把同一个
+    版本判成不同版本。精确同名优先；否则按数字核心唯一匹配；匹配不到或
+    同核心有多个候选（如 2.7.5-10 / 2.7.5-2）原样返回，交给 zip_for 报错。"""
+    v = (version or "").strip()
+    vs = [r["version"] for r in list_versions()]
+    if v in vs:
+        return v
+    bare = v[1:] if v[:1] in ("v", "V") else v
+    same = [x for x in vs
+            if (x[1:] if x[:1] in ("v", "V") else x) == bare]
+    if len(same) == 1:
+        return same[0]
+    core = numeric_core(v)
+    if core is None:
+        return v
+    cand = [x for x in vs if numeric_core(x) == core]
+    return cand[0] if len(cand) == 1 else v
+
+
 def zip_for(version: str) -> Path:
     """版本号 → zip 路径。校验命名（防路径穿越）与存在性，失败抛 VersionError。"""
     v = (version or "").strip()

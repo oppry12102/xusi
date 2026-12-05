@@ -92,6 +92,9 @@ curl -X POST http://SERVER:8601/api/agents \
   事实源，仓库为空时创建报错。**创建地板**：新建只认 ≥ 2.10.20（`serve` 首启物化；出生供给经
   config `[provision]` 由内核物化 + 身体纯守护）——更低版本创建即 400；
   升级目标仍用 ≥ 2.7.80
+- 状态接口里 `source_version` 是注册表簿记（创建/上次 xusi 升级），
+  `source_version_observed` 直接读实例内核副本的 `pyproject.toml`——智能体自主
+  升级不会回写注册表，展示与实际以 observed 为准（WebUI 已按此显示）
 - 观察：xusi 直接读 agent 的落盘文件（事件 / 守护状态 / 会话 / Boot / 邮箱）；
   内核 v2.10.12 起观察台移出内核，创建/改参不再有 console / expose / port 字段。
   id 由 xusi 起（`agent-<4-hex>`），起号前查本机注册表 + 根目录在册号（根目录
