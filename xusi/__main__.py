@@ -922,7 +922,7 @@ def _remote_main(argv: list[str]) -> int:
         return 2
 
     return cmd_remote(SimpleNamespace(rfn=rcmd, host=host, rest=rest,
-                                      json=json_out, out=out, from_path=from_path))
+                                      json=json_out))
 
 
 def cmd_remote(args) -> int:
