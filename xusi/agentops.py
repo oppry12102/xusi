@@ -442,7 +442,8 @@ def create_agent(name: str, mission: str, brain_list: list[str], *,
                  roots: list | None = None,
                  extra_config: str = "",
                  runtime: str = "",
-                 timezone: str = "") -> dict:
+                 timezone: str = "",
+                 agent_id: str = "") -> dict:
     """创建并启动一个 agent：渲染出生 config.toml → 注册 → 按 runtime 拉起
     （systemd 直跑 / docker 容器）→ 启动验收。
 
@@ -459,6 +460,9 @@ def create_agent(name: str, mission: str, brain_list: list[str], *,
 
     id：agent-<4-hex>，起号前两处查重——本机注册表 + 缺省根目录（引路星）在册号
     （根不可达则拒建；见 gen_id）。落下来就是目录名 / 容器名，终身不变。
+    可用 agent_id 参数显式指定（形态 agent-<4-hex> 或裸 4-hex，小写）——用于
+    重建场景保住原号（2026-12-05 主人令：股票舰队 17 员 id 不变）；指定后仍走
+    同样的两处查重，撞号即拒，不悄悄换号。
 
     roots（可选）：根目录凭据 [{address, token}]——渲染进出生 config 的
     [provision.roots]，内核首启物化进地址簿 root 条目（见 _validate_roots）。
@@ -514,13 +518,30 @@ def create_agent(name: str, mission: str, brain_list: list[str], *,
     # 渲染（分钟级）；create 本就是低频 admin 操作。
     with registry.file_lock():
         taken = _root_directory_ids()                   # 根目录在册号（引路星）
-        agent_id = gen_id(taken=taken)                  # 注册表 + 根目录两处查重
-        home = cfg.instance_home(agent_id)
-        unit = cfg.unit_name(agent_id)
+        # 显式指定 id（重建保号场景） vs 摇号：两条路径查重层级不同——
+        # 显式 --id 是声明"我要用这个号、我负责"：只查本机注册表（防同机真撞），
+        # 跳过引路星在册查重——引路星设计上支持"同 id 重登记覆盖"，旧条目由新员
+        # 起来后覆盖即注销（2026-12-05 主人令：股票舰队 17 员 id 不变重建；
+        # 若仍查引路星会全部撞号被拒，违背保号本意）。摇号路径两处查重不变。
+        aid_req = (agent_id or "").strip().lower()
+        if aid_req:
+            if not aid_req.startswith("agent-"):
+                aid_req = f"agent-{aid_req}"
+            short = aid_req.removeprefix("agent-")
+            if len(short) != 4 or any(c not in "0123456789abcdef" for c in short):
+                raise AgentError(
+                    f"agent_id 形态坏：{agent_id!r}——须 agent-<4-hex> 或裸 4-hex（小写）")
+            if registry.get_agent(aid_req) is not None:
+                raise AgentError(f"agent_id 撞号：{aid_req} 已在本机注册表")
+            agent_id_final = aid_req
+        else:
+            agent_id_final = gen_id(taken=taken)        # 注册表 + 根目录两处查重
+        home = cfg.instance_home(agent_id_final)
+        unit = cfg.unit_name(agent_id_final)
 
         rec = {
-            "id": agent_id,
-            "name": name.strip() or agent_id,
+            "id": agent_id_final,
+            "name": name.strip() or agent_id_final,
             "mission": mission,
             "brains": list(brain_list),
             "budgets": budgets or {},
@@ -563,12 +584,12 @@ def create_agent(name: str, mission: str, brain_list: list[str], *,
         else:
             _fail(e)
 
-    audit("agent.create", agent=agent_id, name=rec["name"],
+    audit("agent.create", agent=agent_id_final, name=rec["name"],
           brains=brain_list, source=src_ver,
           source_defaulted=not (source_version or "").strip(),
           roots=len(roots_norm), runtime=runtime, timezone=tz,
           root_ids_checked=len(taken))      # 起号前到根目录查重的证据
-    return get_agent_or_404(agent_id)
+    return get_agent_or_404(agent_id_final)
 
 
 def _init_workspace(rec: dict, src_ver: str, roots: list | None = None,

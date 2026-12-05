@@ -477,6 +477,7 @@ def cmd_create(args) -> int:
             "extra_config": _arg_text(args.extra_config) if args.extra_config else "",
             "runtime": args.runtime or "",
             "timezone": args.timezone or "",
+            "agent_id": getattr(args, "id", "") or "",
         }
     try:
         r = agentops.create_agent(**body)
@@ -1004,6 +1005,9 @@ def main() -> int:
     c_.add_argument("--extra-config", default=None, help="自由 TOML；@file 读文件")
     c_.add_argument("--timezone", default="",
                     help="IANA 时区名（如 Asia/Shanghai）；缺省 = xusi 宿主系统时区")
+    c_.add_argument("--id", dest="id", default="",
+                    help="显式指定 agent id（agent-<4-hex> 或裸 4-hex，小写）——"
+                         "重建保号场景用；缺省摇号；撞号即拒")
     c_.set_defaults(fn=cmd_create)
 
 
