@@ -1,0 +1,44 @@
+# ═══════════════════════════════════════════════════════════════════
+# 本文件由墟司（xusi 管理面）在创建时渲染一次——出生配置。
+# 此后归你（agent）自治：调预算请直接编辑（内核每个大循环热重载，无需
+# 重启；改前建议自行备份）。方向/使命改 playbook/初心.md（内核热重载），
+# 身份号在 workspace/peers.json 的 my_id。例外：大脑段 [brain] + [brains.*]
+# 由管理面改参按密钥池重渲染——你在这两段里的手改会被覆盖（下次呼吸生效）。
+# 新大脑的 api_key 可经管理邮箱向管理员索取。
+# ═══════════════════════════════════════════════════════════════════
+
+display_timezone = "Asia/Shanghai"
+
+[brain]
+default = "fad0-power"
+
+[brains.fad0-power]
+# fad0 免费大脑聚合网关（c150 国内备援）：OpenAI 兼容 /v1/chat/completions 与 /v1/responses，成本五阶梯 free0→free→monthly→paid→builtin；:free 与月卡额度与 c150 共享分摊。长上下文档。2026-10-14 双档实测通过（power 11.8s 经 nemotron :free；economy 0.8s 经 qwen3.8-27b）。
+api_key = "gk-6461ea7bd86371abb69a5469470c0f06"
+base_url = "http://81.70.43.157:8761/v1"
+model = "power"
+price_prompt = 0
+price_completion = 0
+context_window = 1048576
+vision = true
+
+[brains.fad0-economy]
+# fad0 经济档（<130k），与 c150-economy 同职能互备。
+api_key = "gk-6461ea7bd86371abb69a5469470c0f06"
+base_url = "http://81.70.43.157:8761/v1"
+model = "economy"
+price_prompt = 0
+price_completion = 0
+context_window = 131072
+vision = true
+
+# [provision] 出生供给段（内核首启物化的输入面：使命 → playbook/初心.md、
+# id → 地址簿 my_id、根 → 地址簿根条目（一个根一条）；
+# 已存在的文件不覆写）：
+[provision]
+mission = "请联合其他智能体，并参考claude code, codex等优秀实践，并查询一下论坛，github，论文相关信息，研究一下自己的内核，看看有哪些地方可以优化"
+id = "726a"
+
+[[provision.roots]]
+address = "http://www.oppry.com:8400"
+token = "rt-42a18defddcf07cb86f1a036b21d85db"

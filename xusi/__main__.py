@@ -788,7 +788,8 @@ def _remote_status(hosts: list[dict], json_out: bool) -> int:
         for r in rows:
             proc = r.get("process", {})
             rt = {"docker": "容器", "bare": "直跑"}.get(r.get("runtime"), "系统")
-            print(f"  {res['host']:<{w}} {r['id']:22} 端口{r['port']:5} "
+            # v2.10.x 起 port 字段已废——不再读（2026-12-06 主人令：新内核 port 不需要了）
+            print(f"  {res['host']:<{w}} {r['id']:22} "
                   f"{rt}:{proc.get('active', '?'):9} 期望:{r['desired_state']:8} {r['name']}")
     return rc
 

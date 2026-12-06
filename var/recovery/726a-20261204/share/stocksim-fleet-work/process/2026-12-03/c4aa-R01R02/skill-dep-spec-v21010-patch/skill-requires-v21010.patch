@@ -1,0 +1,70 @@
+diff --git a/xuseek/tools/skills.py b/xuseek/tools/skills.py
+index 225f107..c429182 100644
+--- a/xuseek/tools/skills.py
++++ b/xuseek/tools/skills.py
+@@ -83,7 +83,8 @@ def register_skill(name: str, script_path: str, description: str,
+                    parameters: dict, timeout: float | None = 300,
+-                   ) -> dict:
++                   requires: list[str] = ()) -> dict:
+     name = (name or "").strip()
+     # Responses 协议的 function 名只认 ASCII 字母数字下划线连字符；
+     # 本地校验必须同样收紧，否则注册成功、provider 侧调用才炸
+@@ -113,6 +114,15 @@ def register_skill(name: str, script_path: str, description: str,
+             "parameters schema 与脚本 run() 签名对不上，已拒绝注册"
+             "（否则这份技能每轮都随 tools 下发，大脑照 schema 发参必炸 TypeError，"
+             "且错误里没有是哪个参数）：" + "；".join(_mismatch)
++            + "。改法二选一：把 schema 的参数名改成 run 实际接受的；"
++              "或把 run 改成收 **kwargs（泛签名收下一切，不受此限）")}\n    # 依赖检查（规则①，poka-yoke 主闸）：注册前验证所有声明的依赖已在注册表。
++    # 与 schema/签名闸同纪律——拒在落盘前、不留痕；依赖缺失到调用期才炸是
++    # 本规格要消灭的「注册全绿、调用才红」。
++    if requires:
++        _missing = [dep for dep in requires if _registry.get(dep) is None]
++        if _missing:
++            return {"registered": False, "error": (
++                f"依赖未满足：{_missing}——先注册依赖再注册本技能")}\n    # timeout ≤ 0 / None = 无护栏（等自然返回）：自带界定的技能用——护栏会在技能
+     # 完成前误报超时（大脑收到「失败」而调用实际落地 → 重试双倍计费）
+     _t_eff = None if timeout is None or timeout <= 0 \
+         else max(1, min(float(timeout), 600))
+@@ -121,6 +131,7 @@ def register_skill(name: str, script_path: str, description: str,
+         "script_path": script_path,
+         "description": description,
+         "parameters": parameters,
+         "timeout": _t_eff,
+         "registered_at": iso(),
++        "requires": list(requires),  # 依赖声明（可选；存量无此字段=空列表，向后兼容）
+     }
+     try:
+         _register_tool(name, meta)  # 注册表先收编：循环契约覆盖在注册表本体被拒（拒在落盘前，不留痕）
+@@ -153,7 +164,15 @@ def register_skill(name: str, script_path: str, description: str,
+             if name not in d and len(live) >= _MAX_SKILLS:
+                 _registry.unregister(name)  # 撤回刚收编的活面（预算拒收，不落盘）
+                 return {"registered": False, "error": (
+-                    f"常驻技能已满 {_MAX_SKILLS} 条：{'、'.join(live)}。"
++                    f"常驻技能已满 {_MAX_SKILLS} 条：{'、'.join(live)}。"
++                    "先 unregister_skill 注销一条再注册（脚本不删，随时可回）。")}\n                _err = (
++                    f"常驻技能已满 {_MAX_SKILLS} 条：{'、'.join(live)}。"
++                    "先 unregister_skill 注销一条再注册（脚本不删，随时可回）。")\n                # 规则②：满员拒绝时点名依赖（只加信息不改判定——官方满员机制不动）
++                if requires:
++                    _deps_live = [dep for dep in requires if dep in live]
++                    if _deps_live:
++                        _err += (f"\\n本技能声明依赖：{_deps_live}——注销前先确认："
++                                 "这些技能被本技能（及）其他依赖方需要。")\n                    for _dep in _deps_live:
++                        _dependents = [k for k, v in d.items()
++                                       if _dep in (v.get("requires") or [])]
++                        if _dependents:
++                            _err += f"\\n{_dep} 已被 {_dependents} 依赖"\n                return {"registered": False, "error": _err}
+             d[name] = meta
+             _save(d)
+     except (OSError, ValueError) as e:
+@@ -288,6 +308,7 @@ register(Tool(
+         "properties": {
+             "name": {"type": "string", "description": "工具名（snake_case；循环契约名 end_session/rewrite_context 不可覆盖）"},
+             "script_path": {"type": "string", "description": "脚本路径（绝对最稳，或相对世界根，如 skills/fetch_data.py）"},
+             "description": {"type": "string", "description": "工具用途（≤500 字；写给自己未来看）"},
+             "parameters": {"type": "object", "description": "JSON Schema（type=object），描述 run() 入参"},
+             "timeout": {"type": "number", "description": "单次超时秒（默认 300，封顶 600；0=无护栏）", "default": 300},
++            "requires": {"type": "array", "items": {"type": "string"},
++                          "description": "本技能依赖的工具名列表（可选；注册时机器检查依赖在场，缺失即拒）"},
+         },
+         "required": ["name", "script_path", "description", "parameters"],
+     },
