@@ -3,15 +3,17 @@
 > 控制端 fan-out：多台远端 xusi 的批量管理，纯 ssh/scp。讨论稿：
 > `/home/ubuntu/work/讨论稿-远程零管理.md`。
 
-**形态**：远端机器是「零管理」的哑执行机——`~/work/xusi` 自洽目录由控制端推送维护，
-没有 venv、没有常驻服务、没有监听端口、没有 git pull。控制端（本机 repo）是
-全队唯一的事实源：代码、内核版本仓库、机器清单都在这里。
+**形态**：远端机器是「零常驻管理面」的哑执行机——`~/work/xusi` 自洽目录由控制端推送维护，
+没有常驻 xusi 管理面、没有监听端口。控制端（本机 repo）是
+全队唯一的事实源：代码、内核版本仓库、机器清单都在这里。远端只有一个
+`xusi-reconcile.service` 用户级一次性单元，在开机时按注册表拉齐 agent，执行完即退出。
 
 ```
 控制端（唯一有代码、有思想的地方）                      远端（哑执行机 × N）
 /home/ubuntu/work/xusi ──scp 代码tar(约0.5MB)──▶ ~/work/xusi/ （代码+数据自洽目录，唯一落盘）
  WebUI 节点界面（远端机器段）/ xusi remote <cmd> ──ssh──▶ python3.12 -m xusi <cmd>
  etc/hosts.toml（清单，600，页面与 CLI 同源）   agent 单元由用户 systemd 守护（linger 已开）
+                                            └─ xusi-reconcile.service：开机一次性拉齐（无常驻）
 ```
 
 远端唯一依赖：sshd + python3.12+ + systemd（+ docker，仅容器运行时）。
@@ -48,7 +50,7 @@ password = "Ht430022"           # 先明文（文件 600）；也可 key = "~/.s
 python3 -m xusi remote install --on VM-0-8-ubuntu
 ```
 
-install 六步（幂等，已就绪的跳过）：
+install 七步（幂等，已就绪的跳过）：
 1. **环境检查**：sudo 可用性（免密或密码同登录密码——装 python/docker 全靠它）
 2. `python3.12` + `python3.12-venv`（deadsnakes PPA——与主流一致、可持续升级）
 3. **docker 配齐**（容器运行时环境）：本体缺就装 docker.io；用户不在组就
@@ -57,7 +59,8 @@ install 六步（幂等，已就绪的跳过）：
 4. `loginctl enable-linger`（ssh 断开会话死 → agent 单元死的坑）
 5. 推代码 tar（xusi/ + docs/ + versions/——内核版本仓库随之发布）+ 播种密钥池
    brains.toml（600）
-6. `doctor --mode cli` 自检收尾
+6. 启用 `xusi-reconcile.service`（开机一次性拉齐；只 enable，不启动，现有 agent 不动）
+7. `doctor --mode cli` 自检收尾
 
 前置：sudo 免密（或密码同登录密码，install 用 `echo | sudo -S`）。
 
@@ -68,6 +71,7 @@ python3 -m xusi remote status                # 全队 agent 一览（--json 供�
 python3 -m xusi remote create --on VM-0-8-ubuntu \
     --name 探针 --mission @mission.txt --brains glm
 python3 -m xusi remote stop --on VM-0-8-ubuntu agent-xxxx
+python3 -m xusi remote reconcile --on VM-0-8-ubuntu   # 手动按注册表执行一次开机同款拉齐
 python3 -m xusi remote delete --on VM-0-8-ubuntu agent-xxxx
 python3 -m xusi remote mail --on VM-0-8-ubuntu agent-xxxx "注意休息"
 python3 -m xusi remote mailbox --on VM-0-8-ubuntu agent-xxxx
@@ -95,8 +99,10 @@ python3 -m xusi remote brains --on VM-0-8-ubuntu    # 推送密钥池（轮换 k
   instances/     agent 家目录
 ```
 
-没有 xusi.service、没有 8601 端口。管理员登上去也只有一件事可做——看
-`python3.12 -m xusi status`；一切操作都从控制端发。
+没有常驻 `xusi.service`、没有 8601 端口。管理员登上去日常只需看
+`python3.12 -m xusi status`；一切管理操作都从控制端发。另有 enabled 的
+`xusi-reconcile.service` 用户级一次性单元：开机执行 `python -m xusi reconcile`，
+按 `etc/agents.json` 的 `desired_state` 拉齐 agent 后退出，不启动管理面。
 
 ## 4. WebUI 远程总控
 
@@ -161,8 +167,9 @@ python3 -m xusi remote adopt --on tx-bj-3
 3. **升级**：git checkout → git pull；否则推 tar（与 `remote upgrade` 同一分派）
 4. **停 + 禁 serve（单头原则）**：`systemctl --user disable --now xusi.service`
    ——避免双头管理（本机 WebUI 改动不进控制端 audit）与 reconcile 线程和远程
-   操作在「停单元→改期望态」窗口互相打架。agent（systemd 单元/docker 容器）
-   不受影响；5. doctor 验证。
+   操作在「停单元→改期望态」窗口互相打架。upgrade 已配置好开机一次性
+   `xusi-reconcile.service`（只 enable，未启动）；agent（systemd 单元/docker 容器）
+   不受安装动作影响；5. doctor 验证。
 
 既有 agent 零迁移：注册表/实例目录原样接管，收编后出现在全队 status。
 
@@ -180,6 +187,12 @@ python = ".venv/bin/python"         # adopt 自动回写（venv 存在时）
 
 - **观察面**：远端观察一律读远端落盘文件（事件/CBOOT/会话）或 ssh 一次性快照；
   内核 v2.10.12 起观察台移出内核，xusi 不再签发/转发观察 token。
+- **开机恢复**：有 systemd 的远端由 `xusi-reconcile.service` 在开机时执行一次
+  `agentops.reconcile()`；控制端离线也能恢复。PID 1 非 systemd 的宿主不安装该单元，
+  bare 开机恢复需平台已有启动钩子或人工 `remote reconcile`，不另造 cron/rc.local。
+- **runtime 边界**：systemd 的瞬态 agent 单元靠该 oneshot 重建；Docker 先靠自身
+  `unless-stopped`，reconcile 再拉齐缺失/暂停态。若 dockerd 尚未就绪，与本机一样，
+  这次单 pass 可能无法完整拉齐，可在 daemon 恢复后人工再执行一次，不引入常驻重试。
 - **agent 变更随呼吸生效**：remote 的 CRUD 与 WebUI/API 是同一套 agentops 实现，
   语义完全一致（创建渲染一次出生 config，此后归 agent 自治）。
 - **控制端是单点**：控制端 repo 丢 = 管理能力停（agent 本身不受影响，单元照跑）。

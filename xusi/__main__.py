@@ -5,6 +5,7 @@
     python -m xusi init                  # 首次安装 / 轮换 admin token（写 [admin].secret）
     python -m xusi uninstall             # 停止并移除管理面服务（不动 agent 数据）
     python -m xusi status                # 全部 agent 一览
+    python -m xusi reconcile             # 按注册表期望态执行一次拉齐（远端开机单元同用）
     python -m xusi doctor                # 环境自检
     python -m xusi create|delete         # agent 增删（进程内直调 agentops，免 HTTP）
     python -m xusi patch                 # 改参（brains/name/note/runtime/timezone/--access-token）
@@ -86,6 +87,22 @@ TimeoutStopSec=15
 WantedBy=default.target
 """
 
+RECONCILE_UNIT_TEMPLATE = """\
+# 由 `python -m xusi install-reconcile` 生成（仅远端 CLI-only 机器）
+[Unit]
+Description=墟司 xusi —— 开机执行一次 agent 期望态拉齐
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory={root}
+ExecStart={py} -m xusi reconcile
+TimeoutStartSec=0
+
+[Install]
+WantedBy=default.target
+"""
+
 
 def _install_xusi_toml() -> None:
     """若 etc/xusi.toml 不存在，从 example 拷一份落盘——这是新机器安装的最小引导。
@@ -162,6 +179,32 @@ def cmd_uninstall(_args) -> int:
     subprocess.run(["systemctl", "--user", "daemon-reload"], check=False)
     print("已停止并移除 xusi.service（agent 的实例目录与注册表保留，agent 单元不动）")
     return 0
+
+
+def _install_reconcile_unit() -> Path:
+    """远端 CLI-only 机器的开机一次性拉齐；只 enable，绝不启动本单元。"""
+    unit_dir = Path.home() / ".config" / "systemd" / "user"
+    unit_dir.mkdir(parents=True, exist_ok=True)
+    unit = unit_dir / "xusi-reconcile.service"
+    unit.write_text(RECONCILE_UNIT_TEMPLATE.format(root=ROOT, py=sys.executable),
+                    encoding="utf-8")
+    subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
+    subprocess.run(["systemctl", "--user", "enable", "xusi-reconcile.service"], check=True)
+    return unit
+
+
+def cmd_install_reconcile(_args) -> int:
+    unit = _install_reconcile_unit()
+    print(f"已启用 {unit.name}（仅开机/显式启动时执行一次；本次未启动）")
+    return 0
+
+
+def cmd_reconcile(_args) -> int:
+    """执行一次现有期望态拉齐；完整报告逐员给出，任何失败都非零返回。"""
+    from . import agentops
+    report = agentops.reconcile()
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 1 if any(r.get("error") for r in report) else 0
 
 
 # ── serve ────────────────────────────────────────────────────────────
@@ -820,7 +863,8 @@ def _remote_install(h: dict) -> int:
     except remote.RemoteError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
-    print(f"  完成：{h['name']} 已接入——零服务、零端口，{h.get('dir', '~/work/xusi')} 自洽目录")
+    print(f"  完成：{h['name']} 已接入——无常驻管理面、零端口；开机一次性 reconcile 已配置"
+          f"（无 systemd 的宿主除外），{h.get('dir', '~/work/xusi')} 自洽目录")
     return 0
 
 
@@ -868,6 +912,7 @@ usage: xusi remote <cmd> [--on NAME] [参数...]
 远端 xusi 批量管理（控制端 fan-out，纯 ssh/scp；清单 etc/hosts.toml）：
   status    [--on NAME] [--json]        全队 agent 一览
   doctor    [--on NAME]                 全队环境自检（CLI 模式）
+  reconcile --on NAME                   在指定机器按注册表期望态执行一次拉齐
   check-brains --on NAME                全队密钥池连通性体检（/models + 最小 chat）
   brains    --on NAME                   推送控制端密钥池到远端（轮换 key / 池变更后）
   create    --on NAME <本地 create 参数>  在指定机器创建 agent（@file/--spec 自动上传）
@@ -957,6 +1002,10 @@ def cmd_remote(args) -> int:
     if rfn == "create":
         return _remote_one(hosts[0], lambda h: remote.remote_create(h, list(args.rest),
                                                                     timeout=900))
+    if rfn == "reconcile":
+        # 每员最多 60s 串行就绪窗；不能用通用 300s 截断多员恢复。
+        return _remote_one(hosts[0], lambda h: remote.remote_agent_op(h, rfn, list(args.rest),
+                                                                     timeout=1900))
     return _remote_one(hosts[0], lambda h: remote.remote_agent_op(h, rfn, list(args.rest)))
 
 
@@ -975,11 +1024,16 @@ def main() -> int:
     s.set_defaults(fn=cmd_serve)
 
     sub.add_parser("install", help="安装 systemd 用户服务并启动").set_defaults(fn=cmd_install)
+    sub.add_parser("install-reconcile",
+                   help="远端 CLI-only：启用开机一次性 reconcile（本次不启动）"
+                   ).set_defaults(fn=cmd_install_reconcile)
     sub.add_parser("uninstall", help="停止并移除管理面服务").set_defaults(fn=cmd_uninstall)
 
     st_ = sub.add_parser("status", help="agent 一览")
     st_.add_argument("--json", action="store_true", help="JSON 输出（remote 汇总用）")
     st_.set_defaults(fn=cmd_status)
+    sub.add_parser("reconcile", help="按注册表期望态执行一次拉齐（JSON 报告）"
+                   ).set_defaults(fn=cmd_reconcile)
 
     d_ = sub.add_parser("doctor", help="环境自检")
     d_.add_argument("--mode", choices=("serve", "cli"), default="serve",

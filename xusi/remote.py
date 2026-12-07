@@ -663,6 +663,27 @@ def reset_mux(h: dict) -> None:
                        capture_output=True)
 
 
+def install_reconcile_host(h: dict) -> bool:
+    """远端启用开机一次性 reconcile；不启动它，也不恢复远端管理面。
+
+    返回 False = PID1 非 systemd，无法提供用户单元；安装/升级本身仍成功。
+    路径由远端 `install-reconcile` 自己取 ROOT/sys.executable，控制端不猜。
+    """
+    no_sysd = run_remote(h, "ps -p 1 -o comm= | grep -q systemd",
+                         timeout=30).returncode != 0
+    if no_sysd:
+        return False
+    cp = run_remote(h, "loginctl show-user $(id -un) -p Linger", timeout=30)
+    if "Linger=yes" not in (cp.stdout or ""):
+        cp = run_remote(h, _sudo(h, "loginctl enable-linger $(id -un)"), timeout=60)
+        if cp.returncode != 0:
+            raise RemoteError(f"开启 linger 失败：{(cp.stderr or cp.stdout).strip()[-200:]}")
+    cp = xusi_cmd(h, ["install-reconcile"], timeout=120)
+    if cp.returncode != 0:
+        raise RemoteError(f"启用开机 reconcile 失败：{(cp.stderr or cp.stdout).strip()[-300:]}")
+    return True
+
+
 def install_host(h: dict):
     """新机接入（讨论稿 §七引导清单，含环境检查与配齐）：sudo 检查 → python3.12
     （deadsnakes）→ docker（容器运行时环境：缺失则装、用户不在组则加、验证
@@ -824,6 +845,10 @@ def install_host(h: dict):
         yield "低端口放开失败（容器无 NET_ADMIN）——跳过；全队端口均 ≥1024 不受影响"
     yield "推送代码包（xusi/ + docs/ + versions/）…"
     _push_code(h)
+    if install_reconcile_host(h):
+        yield "开机一次性 reconcile 已启用（本次未启动，现有 agent 不动）"
+    else:
+        yield "PID1 非 systemd：跳过开机 reconcile（不影响本次接入与 Docker 原生重启）"
     # 补建 etc/xusi.toml（零管理机原本没有——缺省运行时 + 构建期镜像源一并落，
     # 大陆新机的镜像构建 apt/pip 都走清华源；已存在则不动）
     d = h.get("dir", REMOTE_DIR)
@@ -876,8 +901,11 @@ def upgrade_host(h: dict) -> None:
         cp = run_remote(h, f"cd {d} && git pull origin main", timeout=300)
         if cp.returncode != 0:
             raise RemoteError(f"git pull 失败：{(cp.stderr or cp.stdout).strip()[-300:]}")
-        return
-    _push_code(h)
+    else:
+        _push_code(h)
+    # 两条升级路都收敛开机恢复；只写单元并 enable，绝不启动/重启 agent。
+    if not install_reconcile_host(h):
+        print("  PID1 非 systemd：跳过开机 reconcile（Docker 原生重启不受影响）")
 
 
 def _detect_root(h: dict) -> str:
