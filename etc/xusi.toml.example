@@ -65,3 +65,16 @@ default_runtime = "docker"
 # 600；不可改）。load_config 首次启动自动生成。临时覆盖用环境变量 XUSI_NODE_ID。
 # 历史：Phase 1 曾把 id 写进 toml，git pull 会撞号；Phase 1.2 改读 /etc/machine-id
 # 仍不够（VM/容器克隆会复制 machine-id），现改为本地生成。
+
+
+# ── Windows 原生（winsvc）运行时 ──
+# WSL 管理面经 interop + WMI 拉起 Windows launcher；不依赖任务计划程序
+# （注册任务需要管理员，本机非提权上下文被拒）。home/source 在 D:，WSL 视图 /mnt/d。
+# Python >=3.11 + tzdata + Git Bash 由部署侧提供。schtasks 为预留字段，v1 不读。
+[winsvc]
+home_root_wsl = "/mnt/d/work/xusi/instances"
+home_root_win = 'D:\work\xusi\instances'
+python = 'D:\work\xuseek-win-venv\Scripts\python.exe'
+shell = 'C:\Program Files\Git\bin\bash.exe'
+powershell = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+schtasks = "/mnt/c/Windows/System32/schtasks.exe"

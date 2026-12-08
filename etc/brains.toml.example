@@ -75,7 +75,7 @@ tier = "power"
 context_window = 1048576
 
 # 自托管示例（economy 档：便宜档批量粗活，主回路不参与轮换）
-# 注意：base_url 不带 /chat/completions——内核会自己拼，带后缀会 404
+# 注意：base_url 不带 /responses——内核只走 Responses，会自己拼 /responses，带后缀会 404
 [brains.qwen-local]
 api_key = ""
 base_url = "http://192.168.1.10:8000/v1"
@@ -87,4 +87,4 @@ price_prompt = 0
 price_completion = 0
 note = "免费（自托管）——批量粗活首选"
 
-# 新增一家：再写一个 [brains.<模型名>] 表（OpenAI 兼容 /chat/completions 即可）。
+# 新增一家：再写一个 [brains.<模型名>] 表（须支持 OpenAI Responses /responses；内核只走 Responses）。

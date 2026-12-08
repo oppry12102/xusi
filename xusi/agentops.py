@@ -51,7 +51,7 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from . import (barectl, brains, dockerctl, factsdb, localshare, registry,
-               systemdctl, versions)
+               systemdctl, versions, winsvcctl)
 from .config import get_config
 
 
@@ -128,7 +128,7 @@ def gen_id(_name: str = "", taken: set[str] | None = None) -> str:
 
 
 def _home(agent: dict) -> Path:
-    return get_config().instance_home(agent["id"])
+    return get_config().agent_home(agent)
 
 
 def _unit(agent: dict) -> str:
@@ -143,6 +143,8 @@ def _rt(agent: dict):
         return dockerctl
     if rt == "bare":
         return barectl
+    if rt == "winsvc":
+        return winsvcctl
     return systemdctl
 
 
@@ -177,6 +179,10 @@ def _spawn_unit(agent: dict) -> None:
         # 返回的只有需要人看的行（种了 / 没挂及原因）——照旧时静默。
         for ln in localshare.ensure(_home(agent)):
             print(f"  {ln}")
+    elif rt is winsvcctl:
+        # Windows 原生：本地共享（symlink）语义不同，v1 不挂；部署侧如需
+        # 共享目录自行放 workspace/share/。
+        pass
     else:
         # 系统形态：不挂载（宿主直通），种相对路径版指南（缺则种）
         for ln in localshare.ensure_system(_home(agent)):
@@ -485,8 +491,8 @@ def create_agent(name: str, mission: str, brain_list: list[str], *,
     if not mission:
         raise AgentError("mission 不能为空")
     runtime = (runtime or "").strip() or cfg.default_runtime
-    if runtime not in ("systemd", "docker", "bare"):
-        raise AgentError(f"runtime 只能是 systemd / docker / bare：{runtime!r}")
+    if runtime not in ("systemd", "docker", "bare", "winsvc"):
+        raise AgentError(f"runtime 只能是 systemd / docker / bare / winsvc：{runtime!r}")
     brain_list = _validate_brains(brain_list)
     # 时区：显式给的过 ZoneInfo 校验；缺省 = xusi 宿主系统时区（回退管理面配置）
     tz_raw = (timezone or "").strip()
@@ -536,7 +542,7 @@ def create_agent(name: str, mission: str, brain_list: list[str], *,
             agent_id_final = aid_req
         else:
             agent_id_final = gen_id(taken=taken)        # 注册表 + 根目录两处查重
-        home = cfg.instance_home(agent_id_final)
+        home = cfg.instance_home(agent_id_final, runtime)
         unit = cfg.unit_name(agent_id_final)
 
         rec = {
@@ -720,10 +726,16 @@ def _rollback_create(agent: dict) -> None:
             dockerctl.cleanup(unit)
         except Exception:
             pass
+    if rt is winsvcctl:
+        try:
+            winsvcctl.cleanup(unit)
+        except Exception:
+            pass
     home = _home(agent)
     if home.exists():
         try:
-            dest = get_config().trash_dir / f"{agent['id']}-{uuid.uuid4().hex[:6]}"
+            dest = get_config().trash_dir_for(agent.get("runtime")) / \
+                f"{agent['id']}-{uuid.uuid4().hex[:6]}"
             shutil.move(str(home), str(dest))
         except Exception:
             pass
@@ -775,11 +787,11 @@ def stop(agent_id: str) -> dict:
     if rt.main_stopped(unit):
         try:
             rt.kill_signal(unit, "SIGCONT")
-        except (systemdctl.SystemdError, dockerctl.DockerError, barectl.BareError):
+        except (systemdctl.SystemdError, dockerctl.DockerError, barectl.BareError, winsvcctl.WinsvcError):
             pass  # 载体已不在也无妨，交给下面的幂等停止
     try:
         rt.stop(unit)
-    except (systemdctl.SystemdError, dockerctl.DockerError, barectl.BareError) as e:
+    except (systemdctl.SystemdError, dockerctl.DockerError, barectl.BareError, winsvcctl.WinsvcError) as e:
         # 载体已消失（曾经 stop 过）视为成功
         if rt.unit_state(unit) != "not-found":
             raise AgentError(str(e))
@@ -982,11 +994,17 @@ def delete(agent_id: str) -> dict:
     home = _home(agent)
     dest = None
     if home.exists():
-        dest = get_config().trash_dir / f"{agent_id}-{uuid.uuid4().hex[:6]}"
+        dest = get_config().trash_dir_for(agent.get("runtime")) / \
+            f"{agent_id}-{uuid.uuid4().hex[:6]}"
         shutil.move(str(home), str(dest))
     if rt is dockerctl:
         try:
             dockerctl.cleanup(unit)   # 渲染目录清掉（镜像保留，prune 交管理员）
+        except Exception:
+            pass
+    if rt is winsvcctl:
+        try:
+            winsvcctl.cleanup(unit)   # 注销任务计划
         except Exception:
             pass
     registry.remove_agent(agent_id)
@@ -1041,10 +1059,14 @@ def patch_agent(agent_id: str, changes: dict, *, apply_restart: bool = False) ->
     runtime_new = None
     if "runtime" in changes:
         rt_new = str(changes["runtime"] or "").strip()
-        if rt_new not in ("systemd", "docker"):
-            raise AgentError(f"runtime 只能是 systemd 或 docker：{rt_new!r}")
+        if rt_new not in ("systemd", "docker", "winsvc"):
+            raise AgentError(f"runtime 只能是 systemd / docker / winsvc：{rt_new!r}")
         cur = agent.get("runtime") or "systemd"
         if rt_new != cur:
+            if "winsvc" in (rt_new, cur):
+                raise AgentError(
+                    "运行时切换 v1 不支持 winsvc（Windows 原生）——"
+                    "请停止后用 xusi create --id <4hex> --runtime winsvc 保号重建")
             state = _rt(agent).unit_state(_unit(agent))
             if state in ("active", "activating") or agent.get("desired_state") != "stopped":
                 raise AgentError(
@@ -1086,7 +1108,7 @@ def patch_agent(agent_id: str, changes: dict, *, apply_restart: bool = False) ->
         _notify_carrier_op(agent_id, "切换", rt, unit)
         try:
             rt.stop(unit)
-        except (systemdctl.SystemdError, dockerctl.DockerError, barectl.BareError):
+        except (systemdctl.SystemdError, dockerctl.DockerError, barectl.BareError, winsvcctl.WinsvcError):
             pass
         if rt is dockerctl or runtime_new == "docker":
             try:
@@ -1152,7 +1174,7 @@ def _respawn(agent: dict) -> None:
         if rt.main_stopped(unit):
             try:
                 rt.kill_signal(unit, "SIGCONT")
-            except (systemdctl.SystemdError, dockerctl.DockerError, barectl.BareError):
+            except (systemdctl.SystemdError, dockerctl.DockerError, barectl.BareError, winsvcctl.WinsvcError):
                 pass
         rt.stop(unit)
     _spawn_unit(agent)

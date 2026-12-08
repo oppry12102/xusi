@@ -323,6 +323,7 @@
             <option value="systemd">系统进程（systemd）</option>
             <option value="docker">Docker 容器（host 网络；需本机 docker 环境）</option>
             <option value="bare">容器直跑（裸进程——AutoDL 等无 systemd/不可嵌套 docker 的容器机）</option>
+            <option value="winsvc">Windows 原生（WMI 托管；管理面经 WSL→Windows）</option>
           </select></div>
       </div>
     </div>
@@ -391,6 +392,7 @@
           <option value="systemd">系统进程（systemd）</option>
           <option value="docker">Docker 容器（host 网络）</option>
           <option value="bare">容器直跑（裸进程）</option>
+          <option value="winsvc">Windows 原生（WMI 托管）</option>
         </select></div>
       <div><label>时区（改后下次呼吸生效，不重启）</label>
         <select id="e-timezone"></select></div>
@@ -932,9 +934,12 @@ function stateBadge(a) {
 }
 
 function rtBadge(a) {
-  return (a.runtime || "systemd") === "docker"
-    ? `<span class="badge b-doc" title="Docker 容器运行时（host 网络）">容器</span>`
-    : `<span class="badge b-sys" title="systemd 单元运行时">系统</span>`;
+  const rt = a.runtime || "systemd";
+  if (rt === "docker")
+    return `<span class="badge b-doc" title="Docker 容器运行时（host 网络）">容器</span>`;
+  if (rt === "winsvc")
+    return `<span class="badge b-sys" title="Windows 原生（WMI 托管）">Windows</span>`;
+  return `<span class="badge b-sys" title="systemd 单元运行时">系统</span>`;
 }
 
 function renderCards(list) {
@@ -1139,13 +1144,13 @@ function renderBrainChecks(containerSel, defaults) {
   const defs = new Set(defaults || []);
   // 四竖列分组：按量 / 月卡 / 聚合 / 免费——条目只显名字，整列全选点列首复选框；
   // 细节（model、缺key）进 hover 提示。以后按量计费的新脑，把名前缀加进 PAYG 即归列；
-  // 聚合 = 网关中转（c150/fad0 自聚合上游），免费 = 自托管（qwen-local / qwen4-local）
+  // 聚合 = 网关中转（c150/fad0 自聚合上游），免费 = 自托管（qwen-local / qwen4-* 本地 llama-server）
   const PAYG = ["deepseek", "volcengine/", "qwen3.8-flash"];
   const GROUPS = [
     { title: "按量", test: n => PAYG.some(p => n.startsWith(p)) },
     { title: "月卡", test: n => /^(glm|kimi|minimax|qwen-ai)/.test(n) },
     { title: "聚合", test: n => n.startsWith("c150") || n.startsWith("fad0") },
-    { title: "免费", test: n => n === "qwen4-local" || n.startsWith("qwen-local") },
+    { title: "免费", test: n => n === "qwen4-local" || /^qwen4-\d/.test(n) || n.startsWith("qwen-local") },
   ];
   const groups = GROUPS.map(g => ({ ...g, items: _brainsPool.filter(b => g.test(b.name)) }));
   const known = new Set(groups.flatMap(g => g.items.map(b => b.name)));
@@ -1238,7 +1243,7 @@ async function openNew() {
       _tzZones.map(z => `<option value="${esc(z)}">${esc(z)}</option>`).join("");
     // 缺省运行时预选（[manager].default_runtime；非法值由后端同样兜底 systemd）
     const drt = (vs.default_runtime || "").trim();
-    $("#f-runtime").value = (drt === "docker" || drt === "bare") ? drt : "systemd";
+    $("#f-runtime").value = (drt === "docker" || drt === "bare" || drt === "winsvc") ? drt : "systemd";
   } catch (e) { $("#f-err").textContent = e.message; }
   dlgNew.showModal();
 }
@@ -1358,7 +1363,7 @@ async function loadDetailSingle(forceTab) {
         <div class="kv">
           <b>id</b><span class="mono">${esc(id)}</span>
           <b>期望态</b><span>${esc(s.desired_state)}</span>
-          <b>运行时</b><span>${(s.runtime || "systemd") === "docker" ? "Docker 容器（host 网络）" : "systemd 单元（系统进程）"}</span>
+          <b>运行时</b><span>${s.runtime === "winsvc" ? "Windows 原生（WMI 托管）" : ((s.runtime || "systemd") === "docker" ? "Docker 容器（host 网络）" : "systemd 单元（系统进程）")}</span>
           <b>进程单元</b><span>${s.process?.active}/${esc(s.process?.sub || "")} · 自动重启 ${s.process?.auto_restarts ?? 0} · 在线 ${fmtDur(s.process?.active_since)}</span>
           <b>呼吸</b><span>${daemonRowHtml(s)}</span>
           <b>大脑</b><span>${(s.brains || []).map(esc).join(" → ")}</span>
@@ -1384,8 +1389,8 @@ async function loadDetailSingle(forceTab) {
         <div class="kv">
           <b>id</b><span class="mono">${esc(id)}</span>
           <b>期望态</b><span>${esc(s.desired_state)}</span>
-          <b>运行时</b><span>${(s.runtime || "systemd") === "docker" ? "Docker 容器（host 网络）" : "systemd 单元（系统进程）"}</span>
-          <b>${(s.runtime || "systemd") === "docker" ? "容器" : "进程单元"}</b><span>${s.process?.active}/${esc(s.process?.sub || "")} · 自动重启 ${s.process?.auto_restarts ?? 0} · 在线 ${fmtDur(s.process?.active_since)}</span>
+          <b>运行时</b><span>${s.runtime === "winsvc" ? "Windows 原生（WMI 托管）" : ((s.runtime || "systemd") === "docker" ? "Docker 容器（host 网络）" : "systemd 单元（系统进程）")}</span>
+          <b>${s.runtime === "winsvc" ? "Windows 进程" : ((s.runtime || "systemd") === "docker" ? "容器" : "进程单元")}</b><span>${s.process?.active}/${esc(s.process?.sub || "")} · 自动重启 ${s.process?.auto_restarts ?? 0} · 在线 ${fmtDur(s.process?.active_since)}</span>
           <b>呼吸</b><span>${daemonRowHtml(s)}</span>
           <b>大脑</b><span>${(s.brains || []).map(esc).join(" → ")}</span>
           <b>源码</b><span>xuseek ${esc(s.source_version_observed || s.source_version)}（实例私有副本）</span>

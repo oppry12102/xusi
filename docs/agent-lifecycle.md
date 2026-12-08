@@ -54,6 +54,11 @@ root 容器的属主不对称已实测踩坑（见 §2），对齐后双向迁�
 首启自愈识别并原地重建。实测：容器方向 6.1s、宿主方向 16.2s（含全量依赖重装）；指纹
 确定性往返（依赖哈希逐字节相同，仅 python 前缀换）；amem 数据文件与向量零损伤。
 
+**winsvc（Windows 原生）不在同机换载体范围**：home 在 `D:\xusi\instances\agent-<id>`
+（WSL `/mnt/d/...`），由 WSL 管理面经 WMI 拉起 Windows launcher，进程/路径/权限模型与
+Linux 载体不同。v1 只支持创建与同载体改参，涉及 winsvc 的跨载体切换直接拒绝；需要
+换载体时保留 id 重建，详见 `docs/windows-runtime.md`。
+
 **换机**：`rsync -a --exclude .venv 实例目录/ 新机:…/`，首启自愈重建环境（29s 级）。
 `models/`、`data/`、`workspace/`、`config.toml`、内核副本全带走；`.venv` 是唯一可丢弃物
 （它就是「环境的持久化缓存」，丢了只是重装一次）。

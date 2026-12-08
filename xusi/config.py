@@ -68,6 +68,17 @@ class XusiConfig:
                                  # 创建对话框预选此值，可逐次覆盖。
                                  # 缺省 systemd 与全量文档一致；要整机缺省容器，
                                  # 在 etc/xusi.toml 显式写 default_runtime = "docker"。
+
+    # —— Windows 原生（winsvc）运行时 ——
+    # WSL 管理面通过 interop + WMI 拉起 Windows launcher（不依赖任务计划程序，
+    # 注册任务需要管理员）；home/source 在 D:，WSL 视图走 /mnt/d。
+    # python/shell 由部署侧提供（内核零依赖 + tzdata）。
+    winsvc_home_root_wsl: str = "/mnt/d/work/xusi/instances"
+    winsvc_home_root_win: str = r"D:\work\xusi\instances"
+    winsvc_python: str = r"D:\work\xuseek-win-venv\Scripts\python.exe"
+    winsvc_shell: str = r"C:\Program Files\Git\bin\bash.exe"
+    winsvc_powershell: str = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+    winsvc_schtasks: str = "/mnt/c/Windows/System32/schtasks.exe"
     docker_pip_index: str | None = None  # docker 镜像构建/运行时的 PyPI 镜像：
                                  # None = 内置默认（清华）；"" = 关闭镜像走 pypi.org。
     docker_apt_mirror: str = "mirrors.tencentyun.com"  # debian 源镜像（仅构建期生效，
@@ -105,8 +116,18 @@ class XusiConfig:
     @property
     def node_id_file(self) -> Path: return self.etc_dir / "node.id"
 
-    def instance_home(self, agent_id: str) -> Path:
+    def instance_home(self, agent_id: str, runtime: str | None = None) -> Path:
+        if (runtime or "") == "winsvc":
+            return Path(self.winsvc_home_root_wsl) / agent_id
         return self.instances_dir / agent_id
+
+    def agent_home(self, agent: dict) -> Path:
+        return self.instance_home(str(agent["id"]), agent.get("runtime"))
+
+    def trash_dir_for(self, runtime: str | None = None) -> Path:
+        if (runtime or "") == "winsvc":
+            return Path(self.winsvc_home_root_wsl) / ".trash"
+        return self.trash_dir
 
     def unit_name(self, agent_id: str) -> str:
         return f"xusi-a-{agent_id}"
@@ -121,6 +142,13 @@ class XusiConfig:
         for d in (self.etc_dir, self.instances_dir, self.trash_dir,
                   self.versions_dir, self.share_dir, self.webui_dir):
             d.mkdir(parents=True, exist_ok=True)
+        # Windows 运行时根（/mnt/d）：挂载缺失时不能让整个管理面起不来
+        ws = Path(self.winsvc_home_root_wsl)
+        for d in (ws, ws / ".trash"):
+            try:
+                d.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                pass
 
 
 def load_config() -> XusiConfig:
@@ -141,10 +169,24 @@ def load_config() -> XusiConfig:
     # 三运行时：缺省运行时 + docker 镜像构建参数（详见 dockerctl.py/barectl.py）
     if "default_runtime" in mgr:
         rt = str(mgr["default_runtime"]).strip()
-        if rt in ("systemd", "docker", "bare"):
+        if rt in ("systemd", "docker", "bare", "winsvc"):
             cfg.default_runtime = rt
         else:
-            print(f"警告：default_runtime 非法值 {rt!r}（只能是 systemd/docker/bare），回退 systemd")
+            print(f"警告：default_runtime 非法值 {rt!r}（只能是 systemd/docker/bare/winsvc），回退 systemd")
+    ws = raw.get("winsvc", {})
+    if isinstance(ws, dict):
+        for k, attr in (
+            ("home_root_wsl", "winsvc_home_root_wsl"),
+            ("home_root_win", "winsvc_home_root_win"),
+            ("python", "winsvc_python"),
+            ("shell", "winsvc_shell"),
+            ("powershell", "winsvc_powershell"),
+            ("schtasks", "winsvc_schtasks"),
+        ):
+            if k in ws:
+                val = str(ws[k]).strip()
+                if val:
+                    setattr(cfg, attr, val)
     if "docker_pip_index" in mgr:
         # 三态：键缺失 → None（dockerctl 用内置清华默认）；空串 → ""（显式关闭
         # 镜像走 pypi.org）；非空 → 指定镜像。TOML 裸写 None/null 是解析错误

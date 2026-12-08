@@ -112,8 +112,9 @@ xusi/
 │   ├── api/             路由（agent_routes / files_routes / meta_routes / auth / models）
 │   ├── agentops.py      agent 全生命周期 + 投信/收信（邮箱写通道）+ 只读观察与会话
 │   ├── systemdctl.py    systemd 用户单元封装（spawn 注入 PyPI 镜像 env）
+│   ├── winsvcctl.py     Windows 原生载体（WSL interop + WMI 拉起 launcher）
 │   ├── manager.py       管理面自身状态（doctor 的 manager_running）
-│   ├── runtime_contract.py  Runtime 三后端契约（测试单源）
+│   ├── runtime_contract.py  Runtime 四后端契约（测试单源）
 │   ├── registry.py      注册表（agent 簿记 + 期望态）etc/agents.json（600）
 │   ├── brains.py        密钥池 → 创建时渲染一次 agent config.toml（厂段 models=[...] 展开为每模型一个平级条目）
 │   ├── ports.py         端口三重检验（注册表∪内核监听∪bind试探）
@@ -126,10 +127,12 @@ xusi/
 │   ├── agents.json      注册表（agent 簿记 + 期望态 + 创建快照）
 │   └── audit.jsonl      管理操作审计
 ├── instances/<id>/      每个 agent 一个 home（config.toml, data/, workspace/；
-│                        选了版本的 agent 还有私有源码副本 xuseek-v2/）
+│                        选了版本的 agent 还有私有源码副本 xuseek-v2/；
+│                        winsvc 的 home 在 D:\work\xusi\instances\agent-<id>）
 ├── instances/.trash/    删除后的遗留（管理员自行清理）
 ├── versions/            xuseek-v2 版本仓库（不入 git；管理员投放 zip，约定见 docs/versions.md）
-└── docs/                api.md（管理面 API 文档）· mission-examples.md（实验任务）
+└── docs/                api.md（管理面 API 文档）· windows-runtime.md（Windows 原生载体）
+                          · mission-examples.md（实验任务）
 ```
 
 ## 运维要点
@@ -138,12 +141,16 @@ xusi/
   误杀自动拉起；② 管理面启动时 reconcile——机器重启后按注册表期望态
   （running/stopped/paused）拉齐；③ **挂死判定归 OS**（内核 ≥ 2.10.0）——
   systemd 单元带 `WatchdogSec` + daemon `sd_notify` 心跳（线程级挂死会重启）；
-  docker 载体只保进程死重启（容器内无 sd_notify 消费者）。旧内核没有这层。
-- **双运行时**：每个 agent 可跑 systemd 直跑（默认）或 docker 容器（host 网络，
-  需本机 docker 环境），界面一致、仅多「容器/系统」徽章。
-  **切换 = 停止 → 改参 → 启动**（状态全在实例目录——含源码，只换进程载体）；
-  容器镜像 fleet 共享（`xuseek:<version>`）且与实例内容解耦，升级内核不重建镜像。
-  前置、目录布局与排障见 `docs/container-runtime.md`。
+  docker 载体只保进程死重启（容器内无 sd_notify 消费者）。winsvc launcher
+  自带重启循环（非 78 退出，2s 起退避到 60s；`data/winsvc.stop` 抑制），
+  xusi reconcile 兜底。旧内核没有这层。
+- **多运行时**：每个 agent 可跑 systemd 直跑（默认）、docker 容器（host 网络，
+  需本机 docker 环境）、bare（容器直跑裸进程）或 winsvc（Windows 原生，WSL
+  管理面经 WMI 托管），界面一致、仅多「容器/系统/Windows」徽章。
+  systemd/docker/bare 的**切换 = 停止 → 改参 → 启动**（状态全在实例目录——
+  含源码，只换进程载体）；容器镜像 fleet 共享（`xuseek:<version>`）且与实例
+  内容解耦，升级内核不重建镜像。winsvc v1 只支持创建/同载体改参，不支持跨
+  载体切换；前置、目录布局与排障见 `docs/windows-runtime.md`。
 - **创建地板**：新建只认 xuseek ≥ 2.10.20（`serve` 首启物化；出生供给经
   config `[provision]` 由内核物化 + 身体纯守护 + 信/铃由内核送达）——更低
   版本一律拒绝；升级目标仍用旧地板 ≥ 2.7.80。

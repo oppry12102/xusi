@@ -279,7 +279,7 @@ def cmd_status(args) -> int:
         return 0
     for r in rows:
         proc = r.get("process", {})
-        rt = {"docker": "容器", "bare": "直跑"}.get(r.get("runtime"), "系统")
+        rt = {"docker": "容器", "bare": "直跑", "winsvc": "Windows"}.get(r.get("runtime"), "系统")
         print(f"{r['id']:28} {rt}:{proc.get('active', '?'):9} "
               f"期望:{r['desired_state']:8} {r['name']}")
     return 0
@@ -490,7 +490,7 @@ def _parse_roots(items: list[str]) -> list[dict]:
 
 def cmd_create(args) -> int:
     from . import agentops
-    from . import dockerctl, systemdctl
+    from . import dockerctl, systemdctl, winsvcctl
     if getattr(args, "spec", None):
         body = json.loads(Path(args.spec).expanduser().read_text(encoding="utf-8"))
         # API body 同构翻译：API 字段 brains ↔ agentops 参数 brain_list
@@ -526,8 +526,9 @@ def cmd_create(args) -> int:
         r = agentops.create_agent(**body)
     except (agentops.AgentError, ValueError, TypeError, OSError) as e:
         return _cli_agent_error(e)
-    except (systemdctl.SystemdError, dockerctl.DockerError, barectl.BareError) as e:
-        # 创建含首启拉起：docker/systemd 载体故障打印诊断而非 traceback
+    except (systemdctl.SystemdError, dockerctl.DockerError, barectl.BareError,
+            winsvcctl.WinsvcError) as e:
+        # 创建含首启拉起：docker/systemd/winsvc 载体故障打印诊断而非 traceback
         return _cli_agent_error(e)
     if getattr(args, "json", False):
         print(json.dumps(r, ensure_ascii=False, indent=2))
@@ -544,11 +545,12 @@ def cmd_agent_op(args) -> int:
     from . import agentops
     from .dockerctl import DockerError
     from .systemdctl import SystemdError
+    from .winsvcctl import WinsvcError
     fn = {"start": agentops.start, "stop": agentops.stop, "pause": agentops.pause,
           "resume": agentops.resume, "restart": agentops.restart}[args.op]
     try:
         r = fn(args.agent_id)
-    except (agentops.AgentError, SystemdError, DockerError) as e:
+    except (agentops.AgentError, SystemdError, DockerError, WinsvcError) as e:
         # 载体故障（docker daemon 未起/镜像失败等）也要打印诊断而非 traceback
         return _cli_agent_error(e)
     print(f"  {args.op} ok: {r['id']} 期望态={r.get('desired_state', '')}")
@@ -572,6 +574,7 @@ def cmd_patch(args) -> int:
     from . import agentops
     from .dockerctl import DockerError
     from .systemdctl import SystemdError
+    from .winsvcctl import WinsvcError
     changes: dict = {}
     if args.name is not None:
         changes["name"] = args.name
@@ -591,7 +594,7 @@ def cmd_patch(args) -> int:
         return 2
     try:
         r = agentops.patch_agent(args.agent_id, changes)
-    except (agentops.AgentError, SystemdError, DockerError) as e:
+    except (agentops.AgentError, SystemdError, DockerError, WinsvcError) as e:
         # 切 runtime 要查/停旧载体（unit_state/stop）：载体故障打印诊断而非 traceback
         return _cli_agent_error(e)
     if getattr(args, "json", False):
@@ -611,10 +614,11 @@ def cmd_upgrade(args) -> int:
     from . import agentops
     from .dockerctl import DockerError
     from .systemdctl import SystemdError
+    from .winsvcctl import WinsvcError
     try:
         r = agentops.upgrade_kernel(args.agent_id, version=args.version or "",
                                     force=bool(args.force))
-    except (agentops.AgentError, SystemdError, DockerError) as e:
+    except (agentops.AgentError, SystemdError, DockerError, WinsvcError) as e:
         return _cli_agent_error(e)
     if not r.get("upgraded"):
         print(f"  未升级：{r['id']}（{r.get('from')} → {r.get('to')}）")
@@ -830,7 +834,7 @@ def _remote_status(hosts: list[dict], json_out: bool) -> int:
             continue
         for r in rows:
             proc = r.get("process", {})
-            rt = {"docker": "容器", "bare": "直跑"}.get(r.get("runtime"), "系统")
+            rt = {"docker": "容器", "bare": "直跑", "winsvc": "Windows"}.get(r.get("runtime"), "系统")
             # v2.10.x 起 port 字段已废——不再读（2026-12-06 主人令：新内核 port 不需要了）
             print(f"  {res['host']:<{w}} {r['id']:22} "
                   f"{rt}:{proc.get('active', '?'):9} 期望:{r['desired_state']:8} {r['name']}")
@@ -917,7 +921,7 @@ usage: xusi remote <cmd> [--on NAME] [参数...]
   brains    --on NAME                   推送控制端密钥池到远端（轮换 key / 池变更后）
   create    --on NAME <本地 create 参数>  在指定机器创建 agent（@file/--spec 自动上传）
   patch     --on NAME <agent-id> [--brains a,b] [--name X] [--note Y]
-            [--runtime systemd|docker|bare]
+            [--runtime systemd|docker|bare|winsvc]
             改参（brains 切换 / 簿记 / 运行时，同本地 patch）
   start|stop|pause|resume|restart|delete --on NAME <agent-id>
   mail      --on NAME <agent-id> <text>  投信（与 agent 的唯一写通道）
@@ -1050,7 +1054,7 @@ def main() -> int:
     c_.add_argument("--name", default="")
     c_.add_argument("--mission", default="", help="mission 文本；@file 读文件")
     c_.add_argument("--brains", default="", help="逗号分隔，首个为默认大脑")
-    c_.add_argument("--runtime", default="", help="systemd / docker / bare（缺省取配置默认）")
+    c_.add_argument("--runtime", default="", help="systemd / docker / bare / winsvc（缺省取配置默认）")
     c_.add_argument("--budgets", default=None, help="JSON 字符串")
     c_.add_argument("--note", default=None)
     c_.add_argument("--source-version", default=None)
@@ -1088,7 +1092,8 @@ def main() -> int:
     pt_.add_argument("--name", default=None)
     pt_.add_argument("--note", default=None)
     pt_.add_argument("--brains", default=None, help="逗号分隔（池条目名；老名自动升级）")
-    pt_.add_argument("--runtime", default=None, choices=("systemd", "docker", "bare"))
+    pt_.add_argument("--runtime", default=None,
+                     choices=("systemd", "docker", "bare", "winsvc"))
     pt_.add_argument("--timezone", default=None,
                      help="IANA 时区名（如 Asia/Shanghai）——改展示时区，下次呼吸生效")
     pt_.add_argument("--access-token", default=None, choices=("regen", "clear"),
