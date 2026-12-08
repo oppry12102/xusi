@@ -122,14 +122,21 @@ def _prepull_bases(src: Path) -> None:
     df = src / "Dockerfile"
     if not df.is_file():
         return
+    text = df.read_text(encoding="utf-8", errors="replace")
     bases: list[str] = []
-    for ln in df.read_text(encoding="utf-8", errors="replace").splitlines():
+    for ln in text.splitlines():
         s = ln.strip()
         if not s.upper().startswith("FROM"):
             continue
         parts = s.split(None, 1)[1].split("#", 1)[0].strip()
         img = re.split(r"\s+AS\s+", parts, flags=re.IGNORECASE)[0].strip()
         if img and img.lower() != "scratch":
+            bases.append(img)
+    # COPY --from=<镜像> 的构建阶段同样要在 build 前预热（v2.10 Dockerfile 的
+    # ghcr.io/astral-sh/uv：buildx 直连 ghcr 在墙内会静默挂死）。
+    for m in re.finditer(r"COPY\s+--from=([^\s]+)", text):
+        img = m.group(1)
+        if "/" in img or ":" in img:
             bases.append(img)
     for img in dict.fromkeys(bases):
         try:
@@ -149,6 +156,45 @@ def _image_tag(version: str) -> str:
     # 校验过，这里只是兜底）
     ver = "".join(c if c.isalnum() or c in "._-" else "-" for c in ver) or "latest"
     return f"xuseek:{ver}"
+
+
+def _strip_uv_copy(df: Path) -> None:
+    """构建兜底（XUSI_DOCKER_NO_UV=1）：去掉 Dockerfile 的 ghcr uv 拷贝段。
+
+    墙内 ghcr.io 可能不可达（buildx 的 COPY --from=镜像 解析直连 ghcr、不走
+    daemon 的 registry-mirrors，会静默挂死）；内核零第三方依赖、不用 uv——
+    需要 uv 时容器内 `pip install --user uv` 即可。"""
+    if not df.is_file():
+        return
+    text = df.read_text(encoding="utf-8", errors="replace")
+    lines = text.splitlines(keepends=True)
+    kept = [ln for ln in lines
+            if not re.match(r"\s*COPY\s+--from=ghcr\.io/astral-sh/uv", ln)]
+    if len(kept) != len(lines):
+        df.write_text("".join(kept), encoding="utf-8")
+
+
+def _strip_console_install(df: Path) -> None:
+    """构建兜底（XUSI_DOCKER_NO_CONSOLE=1）：去掉 Dockerfile 的观察台依赖段。
+
+    观察台是部署侧可选件（deploy/console，内核身体不用）；小镜像/镜像源缺
+    py3.13 wheel 时可跳过。xusi 观察读盘，不需要该服务。"""
+    if not df.is_file():
+        return
+    lines = df.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+    kept: list[str] = []
+    skipping = False
+    for ln in lines:
+        if re.match(r"\s*RUN\s+if\s+\[\s*-n\s+\"\$PIP_INDEX\"\s+\]", ln):
+            skipping = True
+            continue
+        if skipping:
+            if "deploy/console/requirements.txt" in ln:
+                skipping = False
+            continue
+        kept.append(ln)
+    if len(kept) != len(lines):
+        df.write_text("".join(kept), encoding="utf-8")
 
 
 def _render_compose(unit: str, source_dir: Path, home: Path,
@@ -300,6 +346,10 @@ def spawn_agent(unit: str, source_dir: str, home: str, *,
     if not ok:
         raise DockerError(f"docker 不可用：{hint}")
     src = Path(source_dir)
+    if os.environ.get("XUSI_DOCKER_NO_UV") == "1":
+        _strip_uv_copy(src / "Dockerfile")
+    if os.environ.get("XUSI_DOCKER_NO_CONSOLE") == "1":
+        _strip_console_install(src / "Dockerfile")
     if not (src / "xuseek" / "__init__.py").is_file():
         raise DockerError(
             f"实例内核副本不含 xuseek/__init__.py（{src}——实例目录被改动？）："
