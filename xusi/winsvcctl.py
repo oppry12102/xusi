@@ -150,6 +150,45 @@ def _fact_pid(home: Path) -> int | None:
         return None
 
 
+def _fact_at_epoch(home: Path, type_: str) -> float:
+    """账本某类型最后一行的时刻（epoch 秒）；没有就 0。"""
+    try:
+        rows = factsdb.tail(home, type_, 1)
+        if not rows:
+            return 0.0
+        at = str(rows[-1].get("at") or "")
+        if not at:
+            return 0.0
+        return datetime.fromisoformat(at.replace("Z", "+00:00")).timestamp()
+    except Exception:
+        return 0.0
+
+
+def _ledger_kernel_pid(home: Path) -> int | None:
+    """账本里的内核 pid——但要过**出生时间**这一关。
+
+    Windows 会回收 pid：内核退出后，它的号可能被别的进程顶上去。账本里
+    "pid 还活着"不等于"还是我们的内核"——曾因此让 start 静默不拉起
+    （管理面以为内核活着，其实那具身体早走了）。
+    判据：进程的出生时刻 ≤ serve_ready 那行的时刻（内核先出生、再落账）。
+    """
+    pid = _fact_pid(home)
+    if not pid:
+        return None
+    try:
+        alive, born = _pid_info_py(pid)
+    except Exception:
+        # 探不动就退回「活着就算活着」（旧行为）——不因探测失败误判成死
+        return pid if _pid_alive(pid) else None
+    if not alive:
+        return None
+    if born and born > 0:
+        at = _fact_at_epoch(home, "serve_ready")
+        if at and born > at + 5:      # 出生比落账还晚 → 是被回收后顶上的别的进程
+            return None
+    return pid
+
+
 @lru_cache(maxsize=1)
 def _pythonw() -> str | None:
     """Windows venv 的 pythonw.exe（GUI 子系统；interop 调用不会分配控制台窗口）。"""
@@ -183,17 +222,43 @@ _PS_RUNNER = (
 
 
 _PID_ALIVE_SCRIPT = (
+    # 输出 "<活着 0|1> <出生时刻 epoch 秒>"。
+    # **判活不能只看 OpenProcess 成功**：Windows 里「已退出但句柄未释放」的
+    # 进程，OpenProcess(pid) 照样成功——曾因此把已死的内核判成活着，管理面
+    # 于是跳过拉起（agent 再也起不来）。真判据 = GetExitCodeProcess 的退出码
+    # 是 STILL_ACTIVE(259)。
+    # 出生时刻用来分辨「pid 被系统回收后给了别的进程」。
+    # ctypes 原型必须声明：HANDLE 是 64 位（默认 int 会截断 → 访问违例）。
     "import ctypes,sys\n"
     "k=ctypes.WinDLL('kernel32',use_last_error=True)\n"
-    "h=k.OpenProcess(0x1000,0,int(sys.argv[1]))\n"
+    "k.OpenProcess.restype=ctypes.c_void_p\n"
+    "k.OpenProcess.argtypes=[ctypes.c_uint32,ctypes.c_int,ctypes.c_uint32]\n"
+    "k.GetExitCodeProcess.restype=ctypes.c_int\n"
+    "k.GetExitCodeProcess.argtypes=[ctypes.c_void_p,ctypes.POINTER(ctypes.c_uint32)]\n"
+    "k.GetProcessTimes.restype=ctypes.c_int\n"
+    "k.GetProcessTimes.argtypes=[ctypes.c_void_p,ctypes.c_void_p,ctypes.c_void_p,"
+    "ctypes.c_void_p,ctypes.c_void_p]\n"
+    "k.CloseHandle.argtypes=[ctypes.c_void_p]\n"
+    "F=ctypes.c_ulonglong\n"
+    "h=k.OpenProcess(0x1400,0,int(sys.argv[1]))\n"
     "if h:\n"
-    "    print(1); k.CloseHandle(h)\n"
+    "    ec=ctypes.c_uint32(0)\n"
+    "    okc=k.GetExitCodeProcess(h,ctypes.byref(ec))\n"
+    "    alive=bool(okc) and ec.value==259\n"
+    "    born=0.0\n"
+    "    if alive:\n"
+    "        ct,et,kt,ut=F(),F(),F(),F()\n"
+    "        okt=k.GetProcessTimes(h,ctypes.byref(ct),ctypes.byref(et),ctypes.byref(kt),ctypes.byref(ut))\n"
+    "        born=((ct.value-116444736000000000)/10000000.0) if okt else 0.0\n"
+    "    print('%d %.3f'%(1 if alive else 0, born))\n"
+    "    k.CloseHandle(h)\n"
     "else:\n"
-    "    print(1 if ctypes.get_last_error()==5 else 0)\n"
+    "    print('1 0.0' if ctypes.get_last_error()==5 else '0 0.0')\n"
 )
 
 
-def _pid_alive_py(pid: int) -> bool:
+def _pid_info_py(pid: int) -> tuple[bool, float]:
+    """(活着吗, 出生时刻 epoch 秒)——无窗口探活（pythonw + OpenProcess）。"""
     pyw = _pythonw()
     if not pyw:
         raise WinsvcError("pythonw.exe 不可用")
@@ -203,7 +268,19 @@ def _pid_alive_py(pid: int) -> bool:
         errors="replace", timeout=10)
     if p.returncode != 0:
         raise WinsvcError(f"pythonw rc={p.returncode}: {p.stderr.strip()[:200]}")
-    return p.stdout.strip() == "1"
+    parts = p.stdout.strip().split()
+    alive = bool(parts) and parts[0] == "1"
+    born = 0.0
+    if len(parts) > 1:
+        try:
+            born = float(parts[1])
+        except ValueError:
+            born = 0.0
+    return alive, born
+
+
+def _pid_alive_py(pid: int) -> bool:
+    return _pid_info_py(pid)[0]
 
 
 def _pid_alive(pid: int) -> bool:
@@ -222,6 +299,14 @@ def _pid_alive(pid: int) -> bool:
         return out == "1"
     except Exception:
         return False
+
+
+def _pid_born_at(pid: int) -> float:
+    """进程出生时刻（epoch 秒）；问不到就 0（不知道）。"""
+    try:
+        return _pid_info_py(pid)[1]
+    except Exception:
+        return 0.0
 
 
 def _launcher_pid(home: Path) -> int | None:
@@ -304,8 +389,9 @@ def _find_kernel_pid(home: Path) -> int | None:
 
 
 def _kernel_pid(home: Path) -> int | None:
-    pid = _fact_pid(home)
-    if pid and _pid_alive(pid):
+    """活着的内核进程 pid（账本 pid 过出生时间关；再按命令行兜底找）。"""
+    pid = _ledger_kernel_pid(home)
+    if pid:
         return pid
     pid = _find_kernel_pid(home)
     return pid if pid and _pid_alive(pid) else None
@@ -396,8 +482,8 @@ def unit_state(unit: str) -> str:
     home = _home_for_unit(unit)
     if not home.exists():
         return "not-found"
-    pid = _fact_pid(home)
-    if pid and _pid_alive(pid):
+    # 便宜的判活：账本 pid + 出生时间把关（不查命令行——那要 WMI，会闪窗）
+    if _ledger_kernel_pid(home):
         return "active"
     # 事实账还没落（启动中）或内核已死；launcher 活着只是「还没起完/正在重启」
     return "inactive"
@@ -518,7 +604,7 @@ def stop(unit: str) -> None:
         (data / "stop.request").write_text("stop\n", encoding="utf-8")
     except OSError:
         pass
-    deadline = time.monotonic() + 20
+    deadline = time.monotonic() + 90
     while time.monotonic() < deadline:
         pids = set(_find_kernel_pids(home))
         fact = _fact_pid(home)
@@ -638,12 +724,18 @@ def journal_tail(unit: str, n: int = 200) -> str:
 
 
 def cleanup(unit: str) -> None:
-    """删 agent 收尾：停进程、清 launcher 状态文件（home 随后由调用方挪 trash）。"""
+    """删 agent 收尾：停进程、清 launcher 状态文件（home 随后由调用方挪 trash）。
+
+    home 已经不在（删除流程里先挪走 home、再收尾）时**不要再碰它**——
+    stop() 会 mkdir data/ 并落停机旗，把一个本该消失的实例目录又造回来。
+    """
+    home = _home_for_unit(unit)
+    if not home.exists():
+        return
     try:
         stop(unit)
     except Exception:
         pass
-    home = _home_for_unit(unit)
     for name in ("winsvc.launcher.pid", "winsvc.exit", "winsvc.stop"):
         try:
             (home / "data" / name).unlink()

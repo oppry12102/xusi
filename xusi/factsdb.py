@@ -37,8 +37,9 @@ def _is_winsvc_home(home: Path) -> bool:
     """winsvc 实例 home 在 Windows 盘（WSL /mnt/d 视图），账本由 Windows 内核持有。
 
     对这种 home：
-    - 读只开 `mode=ro`，不动 journal_mode（WSL 侧对 DrvFs 上的 WAL 执行
-      `PRAGMA journal_mode=WAL` 会 disk I/O error——实测 mailbox 读失败）；
+    - 读**先做快照副本再读**（见 _snapshot_copy）：直接跨 OS 打开正在被写的
+      WAL 库会拿到 `database disk image is malformed`（-wal/-shm 与写入方
+      状态不一致）——曾让 `xusi start` 直接崩掉；
     - 写跳过 WAL 开关，只保留 busy_timeout（内核已在 WAL 模式，连接照用；
       跨 OS 的 WAL 锁在 DrvFs 上不保证，但本机实测追加可被内核读到）。
     """
@@ -51,12 +52,42 @@ def _is_winsvc_home(home: Path) -> bool:
         return str(home).startswith("/mnt/")
 
 
+def _snapshot_copy(home: Path) -> Path | None:
+    """把账本（db + -wal）复制到临时目录，供跨 OS 只读。
+
+    为什么：Windows 内核正开着这个 WAL 库写，WSL 侧直接打开会读到撕裂的
+    -wal/-shm → `database disk image is malformed`。复制一份再读，SQLite
+    自己从 -wal 恢复；拷贝途中撕裂由 WAL 校验兜住（坏帧被丢弃）。
+    副本按 home 落固定位置（反复覆盖，不留垃圾）。
+    """
+    src = _path(home)
+    if not src.is_file():
+        return None
+    import hashlib
+    import shutil
+    import tempfile
+    tag = hashlib.sha256(str(home).encode("utf-8")).hexdigest()[:16]
+    dst_dir = Path(tempfile.gettempdir()) / f"xusi-facts-{tag}"
+    try:
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        dst = dst_dir / "facts.db"
+        shutil.copy2(src, dst)
+        wal = src.with_name(src.name + "-wal")
+        if wal.is_file() and wal.stat().st_size:
+            shutil.copy2(wal, dst.with_name(dst.name + "-wal"))
+        return dst
+    except OSError:
+        return None
+
+
 def _conn(home: Path, *, write: bool = True) -> sqlite3.Connection:
     """每次调用开库（用完由调用方 close）。表结构与内核 facts.py 逐字节同款。"""
     p = _path(home)
     winsvc = _is_winsvc_home(home)
     if winsvc and not write:
-        c = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=5,
+        snap = _snapshot_copy(home)
+        target = snap or p
+        c = sqlite3.connect(f"file:{target}?mode=ro", uri=True, timeout=5,
                             isolation_level=None)
         try:
             c.execute("PRAGMA busy_timeout=5000")

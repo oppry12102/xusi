@@ -141,10 +141,16 @@ launcher 自身由 WMI 拉起，父进程是 WmiPrvSE，不占终端；Python �
 - **读信**：`xusi mailbox --box inbox|outbox` 只读查询。
 - **跨 OS 注意**：WSL 侧对 DrvFs 上的 WAL 库执行
   `PRAGMA journal_mode=WAL` 会 `disk I/O error`。`factsdb` 已对 winsvc home
-  分流：读用 `mode=ro`（不动 journal_mode），写跳过 WAL 开关、保留
-  `busy_timeout`。读路径稳定；写路径本机实测可用，但跨 OS 的 SQLite 写锁
-  不是强保证——不要把管理面投信当作高并发写通道，也不要在 agent 运行时
-  用外部工具直接改 `facts.db`。
+  分流：读**先做快照副本再读**（直接跨 OS 打开正在被写的 WAL 库会拿到
+  `database disk image is malformed`——曾让 `xusi start` 直接崩掉），
+  写跳过 WAL 开关、保留 `busy_timeout`。写路径本机实测可用，但跨 OS 的
+  SQLite 写锁不是强保证——不要把管理面投信当作高并发写通道，也不要在
+  agent 运行时用外部工具直接改 `facts.db`。
+- **判活不能只看 pid**：Windows 会回收 pid，且「已退出但句柄未释放」的进程
+  `OpenProcess(pid)` 照样成功——只凭账本里的 pid 判活，会把已死的内核当成
+  活的，管理面于是**静默跳过拉起**（agent 再也起不来）。现判据是
+  `GetExitCodeProcess == STILL_ACTIVE(259)`，再加一道「进程出生时刻 ≤
+  serve_ready 落账时刻」的关卡（分辨 pid 被回收后给了别的进程）。
 - **文件通道**：`fs-*` 走 xusi 的开放区（`upload/` 可写、`workspace/` 只读），
   与 systemd/docker 完全一致。
 
