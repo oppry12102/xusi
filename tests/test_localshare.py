@@ -96,7 +96,9 @@ def test_unwritable_share_dir_warns_but_does_not_raise(tmp_path, cfg, monkeypatc
 
 
 def _compose(home: Path) -> str:
-    return dockerctl._render_compose("xusi-a-test", Path("/src"), home, "127.0.0.1", 8602, "v0.0.0")
+    # v2.10.x 起 compose 不再渲染端口与观察台（内核观察台已移出内核）：
+    # 签名收敛为 (unit, 源码目录, 实例根, 内核版本)。
+    return dockerctl._render_compose("xusi-a-test", Path("/src"), home, "v0.0.0")
 
 
 def test_compose_renders_share_volume_only_when_mountable(tmp_path, cfg):
