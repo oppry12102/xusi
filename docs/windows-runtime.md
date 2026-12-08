@@ -126,10 +126,13 @@ launcher 自身由 WMI 拉起，父进程是 WmiPrvSE，不占终端；Python �
 子进程（venv Python 下可能再出现一个 base Python 的 supervisor/body 子进程，
 属正常）。
 
-停止：先写 `data/winsvc.stop`（launcher 见旗后**不再拉起**），给内核 pid 发
-`CTRL_BREAK`（内核 SIGBREAK → 干净停），3–4 秒退出；若 AttachConsole 失败
-（无控制台）或超时，再 `Stop-Process -Force`，并按命令行兜底清理同 home 的
-全部 python/supervisor/launcher 进程，最后删旗。删除要求先停止，避免两步误删。
+停止：先写 `data/winsvc.stop`（launcher 见旗后**不再拉起**）**和内核停机旗
+`data/stop.request`**（内核 1s 一拍看见即消费 → 落 `daemon_stop` 事实 → 退出 0；
+**不依赖控制台**，WSL 起的 Windows 进程没有控制台、CTRL_BREAK 投不进去），
+3–4 秒退出；若内核不认停机旗（旧内核）或超时，再给内核 pid 发 `CTRL_BREAK`
+（内核 SIGBREAK → 干净停），仍不行则 `Stop-Process -Force`，并按命令行兜底
+清理同 home 的全部 python/supervisor/launcher 进程，最后删旗。删除要求先停止，
+避免两步误删。
 
 ## 6. 邮件、文件与跨 OS SQLite
 

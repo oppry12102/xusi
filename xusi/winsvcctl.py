@@ -511,6 +511,13 @@ def stop(unit: str) -> None:
         stop_flag.write_text("stop\n", encoding="utf-8")   # launcher 见旗不再拉起
     except OSError:
         stop_flag = None
+    try:
+        # 内核停机旗 data/stop.request：与 SIGTERM 等价的干净停机通道，不依赖
+        # 控制台（WSL 起的 Windows 进程没有控制台，CTRL_BREAK 投不进去）。
+        # 内核 1s 一拍看见即消费（删旗）→ 落 daemon_stop 事实 → 退出 0。
+        (data / "stop.request").write_text("stop\n", encoding="utf-8")
+    except OSError:
+        pass
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline:
         pids = set(_find_kernel_pids(home))
@@ -519,6 +526,13 @@ def stop(unit: str) -> None:
             pids.add(fact)
         alive = [p for p in pids if _pid_alive(p)]
         if alive:
+            # 停机旗通道：内核自己干净退场（先给它几秒，别急着杀）
+            for _ in range(15):
+                if not any(_pid_alive(p) for p in alive):
+                    break
+                time.sleep(0.2)
+            if not any(_pid_alive(p) for p in alive):
+                continue
             for p in alive:
                 try:
                     _ctrl_break(p)          # 有控制台：SIGBREAK 干净停
