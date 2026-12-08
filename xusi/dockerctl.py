@@ -228,8 +228,8 @@ services:
     build:
       context: {_yq(str(source_dir))}
       args:
-        XUSEEK_EXTRAS: {_yq(cfg.docker_extras)}
-        APT_MIRROR: {_yq(cfg.docker_apt_mirror)}
+        XUSEEK_EXTRAS: {_yq(_apt_mirror_arg(cfg.docker_apt_mirror))}
+        APT_MIRROR: {_yq(_apt_mirror_arg(cfg.docker_apt_mirror))}
 {pip_arg}    image: {_yq(_image_tag(version))}
     container_name: {_yq(unit)}
     network_mode: host
@@ -256,6 +256,17 @@ def _yq(s: str) -> str:
     """JSON 双引号字符串——JSON 是 YAML 子集，标量一律走它防注入/转义问题。"""
     import json
     return json.dumps(s, ensure_ascii=False)
+
+
+def _apt_mirror_arg(value: str) -> str:
+    """APT_MIRROR 构建参数：内核 Dockerfile 的 sed 以整段
+    「s|http://deb.debian.org|$APT_MIRROR|g」替换 deb822 sources 的 URI——
+    镜像值必须自带 scheme 才能产出合法 URI（无 scheme = Malformed entry，
+    2026-12-08 tx-83-215 首装实测）。这里统一补 https://，配置值兼容旧写法。"""
+    v = (value or "").strip()
+    if v and "://" not in v:
+        v = "https://" + v
+    return v
 
 
 # ── 协议函数 ─────────────────────────────────────────────────────────────
