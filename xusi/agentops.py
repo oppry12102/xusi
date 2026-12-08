@@ -926,7 +926,13 @@ def upgrade_kernel(agent_id: str, version: str = "", force: bool = False) -> dic
     if cur and versions.numeric_core(cur) and \
             versions.numeric_core(cur) == versions.numeric_core(new):
         raise AgentError(f"已是 {cur}，无需升级")
-    cur_repo = versions.resolve(cur) if cur else ""
+    # 自改检查要拿**这个构建**的包来比：包 id 是注册表里的 source_version
+    # （fork 构建带后缀，如 v2.10.33-wincmp），而盘上版本是内核自报的数字版
+    # （2.10.33）——拿盘上版本去解析会落到上游原版包（不含 Windows 层），
+    # 于是满屏「仅副本有/内容不同」的假自改，升级被无谓地拒掉。
+    # 注册表为准（agent 自主升级过则注册表落后 → 比出真差异 → 拒绝，符合预期）。
+    repo_hint = str(agent.get("source_version") or "").strip() or cur
+    cur_repo = versions.resolve(repo_hint) if repo_hint else ""
     diff, n_missing, n_extra, n_changed = kernel_diff(home, cur_repo) if cur_repo \
         else (["（盘上与注册表都读不到 source_version，无法自改检查）"], 0, 0, 0)
     # 放行判据 = 差异只有「仅包内有」（副本缺文件，换副本=补缺）；只要树里
