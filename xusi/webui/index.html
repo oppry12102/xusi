@@ -756,6 +756,8 @@ async function loadScopes() {
   if (me?.role !== "admin") return;
   try { scopeHosts = (await api("/api/hosts")).hosts || []; }
   catch (e) { scopeHosts = []; }
+  // 本机恒第一（写死在 options 首）；远端按名称自然序（zh + numeric：数字位比大小，tx-bj-2 < tx-bj-10）
+  scopeHosts.sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "zh-Hans-CN", { numeric: true }));
   const sel = $("#sel-scope");
   sel.innerHTML = `<option value="local">本机</option>` +
     scopeHosts.map(h => `<option value="${esc(h.name)}">${esc(h.name)}</option>`).join("");
