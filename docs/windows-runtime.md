@@ -43,7 +43,7 @@ WSL 侧：
 
 - `wslpath` 可用（WSL 自带）；
 - `[winsvc]` 配置里的 PowerShell 绝对路径存在；
-- 所选版本包的内核支持 Windows（当前用 `v2.10.33-wincmp`）。
+- 所选版本包的内核支持 Windows（当前用 `v2.10.34-wincmp`）。
 
 ## 3. 配置
 
@@ -69,7 +69,7 @@ CLI：
 ```bash
 python -m xusi create --name "WinAgent" --mission @mission.md \
   --brains fad0-power,fad0-economy --runtime winsvc \
-  --source-version v2.10.33-wincmp --roots - --id 7e57
+  --source-version v2.10.34-wincmp --roots - --id 7e57
 ```
 
 WebUI「新建 agent」的运行时下拉框有 **Windows 原生（WMI 托管）** 选项——
@@ -168,7 +168,7 @@ launcher 自身由 WMI 拉起，父进程是 WmiPrvSE，不占终端；Python �
 - **agent 以当前 Windows 用户权限运行**（非管理员），`run_shell` 继承该
   权限；不要用 winsvc 跑需要管理员的操作。
 - 版本包必须是 Windows 可用的内核；普通 Linux 版内核在 Windows 上会在
-  shell/路径/依赖处失败。当前推荐 `v2.10.33-wincmp`。
+  shell/路径/依赖处失败。当前推荐 `v2.10.34-wincmp`。
 
 ## 8. 排障
 
@@ -189,7 +189,7 @@ launcher 自身由 WMI 拉起，父进程是 WmiPrvSE，不占终端；Python �
 
 ## 9. 验收记录（2026-12-06）
 
-- `xusi create --id 7e57 --runtime winsvc --source-version v2.10.33-wincmp`：
+- `xusi create --id 7e57 --runtime winsvc --source-version v2.10.34-wincmp`：
   创建成功，`Windows:active`，内核 PID 落 `serve_ready`。
 - `stop` 3.6s 干净退出；`start`/`restart` 后重新 `active`。
 - `mail` 两封：第一封会话内回执；第二封在 `end_session(sleep_seconds=3600)`

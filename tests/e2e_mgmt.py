@@ -324,7 +324,7 @@ def main() -> int:
     ap.add_argument("--runtime", default="systemd", choices=("systemd", "winsvc"))
     ap.add_argument("--id", default="", help="4 位小写 hex（省事：留空随机）")
     ap.add_argument("--brain", default="fad0-power")
-    ap.add_argument("--source-version", default="v2.10.33-wincmp2")
+    ap.add_argument("--source-version", default="v2.10.34-wincmp")
     ap.add_argument("--upgrade-to", default="", help="M7 的目标版本（空=跳过）")
     ap.add_argument("--keep", action="store_true", help="跑完不删（留现场）")
     ap.add_argument("--only", default="", help="只跑某些用例（M1,M2…逗号分隔）")
