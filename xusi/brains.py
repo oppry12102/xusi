@@ -32,7 +32,7 @@ _OPTIONAL_FIELDS = ("temperature", "timeout", "price_prompt", "price_completion"
 # （别人的脚本里硬编码的旧段名不会因此断掉）。
 _LEGACY_ALIASES = {
     "deepseek": "deepseek/deepseek-flash",   # 原 [brains.deepseek]
-    "glm": "z.ai/glm-5.3",                   # 原 [brains.glm]
+    "glm": "z.ai/glm-5.4",                   # 原 [brains.glm]
     "c150-economy": "c150/economy",
     "c150-power": "c150/power",
     "deepseek-v4-flash": "deepseek/deepseek-flash",
@@ -40,8 +40,8 @@ _LEGACY_ALIASES = {
     "fad0-economy": "fad0/economy",
     "fad0-glm-5.3-flash": "fad0/glm-5.3-flash",
     "fad0-power": "fad0/power",
-    "glm-5.3": "z.ai/glm-5.3",
-    "glm-5.3-cn": "bigmodel/glm-5.3",
+    "glm-5.3": "z.ai/glm-5.4",
+    "glm-5.3-cn": "bigmodel/glm-5.4",
     "glm-5.3-flash": "z.ai/glm-5.3-flash",
     "glm-5.3-flash-cn": "bigmodel/glm-5.3-flash",
     "kimi": "kimi/kimi-k3",
