@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import time
 import tomllib
 import urllib.error
@@ -112,6 +113,54 @@ def get_brain(name: str) -> dict | None:
     return _load_pool().get(name)
 
 
+# ── 成本类（池条目的**管理面**元数据：内核不认这个键，只用来排池序）──
+# agg  聚合网关（内部自己按成本序选；不含它自己）
+# self 自托管（不花厂商钱，占我方/共享机容量）
+# month 月卡/套餐（额度内，沉没）
+# paid 按量/付费余额（真钱）
+COST_CLASSES = ("agg", "self", "month", "paid")
+_COST_RANK = {c: i for i, c in enumerate(COST_CLASSES)}
+_COST_FALLBACK = "paid"   # 未声明 ⇒ 按最贵处理——不把未知当便宜
+_COST_RANK_UNKNOWN = len(COST_CLASSES)   # 未声明的排在**所有已声明类之后**
+                                      # （比付费还后：未知的可能就是钱）
+
+
+def order_by_cost(chosen: list[str], pool: dict[str, dict] | None = None) -> list[str]:
+    """按成本类排池序（稳定排序：类内保持管理员给的相对序）。
+
+    池序 = 主脑（第一条）+ 换腿次序（其余）——换腿次序必须按成本类排，否则
+    主脑一挂，内核会先烧付费腿再轮到月卡/免费腿（绕开"免费先用、其次月卡、
+    最后付费"的次序）。类从池条目的 `cost_class` 字段来；**未声明 ⇒ 按最贵
+    （paid）处理并大声**——没声明就是没声明，不猜（也不把未知当便宜）。
+
+    主脑（第一条）不作自托管腿：自托管是我们的共享机（有占比闸），不作全舰
+    主脑；没有别的腿时才用它。（内核池 = [default] + 其余 ⇒ default 必须是第一条。）"""
+    pool = _load_pool() if pool is None else pool
+    cls: dict[str, str] = {}
+    rank: dict[str, int] = {}
+    unknown: list[str] = []
+    for b in chosen:
+        spec = pool.get(b) or {}
+        c = str(spec.get("cost_class") or "").strip().lower()
+        if c in _COST_RANK:
+            cls[b] = c
+            rank[b] = _COST_RANK[c]
+        else:
+            cls[b] = _COST_FALLBACK
+            rank[b] = _COST_RANK_UNKNOWN
+            unknown.append(b)
+    if unknown:
+        print(f"[xusi] 池条目未声明 cost_class（{'、'.join(unknown)}）——按最贵（paid）"
+              f"排后并告警；合法类：{'、'.join(COST_CLASSES)}", file=sys.stderr)
+    ranked = sorted(chosen, key=lambda b: rank[b])
+    if len(ranked) > 1 and cls[ranked[0]] == "self":
+        for i, b in enumerate(ranked):
+            if cls[b] != "self":
+                ranked = [b] + ranked[:i] + ranked[i+1:]
+                break
+    return ranked
+
+
 def validate_selection(bl: list[str]) -> list[str]:
     """校验大脑选择：非空、都在密钥池里、都有 key。失败抛 ValueError（带用户可读信息）。
 
@@ -135,7 +184,9 @@ def validate_selection(bl: list[str]) -> list[str]:
     no_key = [b for b in normalized if not pool[b].get("api_key")]
     if no_key:
         raise ValueError(f"这些大脑没配 api_key（etc/brains.toml）：{', '.join(no_key)}")
-    return normalized
+    # 校验通过 ⇒ 按成本类排池序（主脑第一条 + 换腿次序）——单一口径，
+    # create / patch 都经这里，管理员不必手排。
+    return order_by_cost(normalized, pool)
 
 
 def _q(s: Any) -> str:
