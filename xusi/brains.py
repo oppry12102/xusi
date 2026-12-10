@@ -26,35 +26,6 @@ from .config import get_config
 _OPTIONAL_FIELDS = ("temperature", "timeout", "price_prompt", "price_completion",
                     "context_window", "vision", "provider")
 
-# 老名 → 新名（池条目改名的别名表）：池键已从「段名」改为「provider/model」
-# （一个脑条目 = 一条路由；模型身份是跨提供商的第二层）。旧段名一律映射到
-# 新键——校验时自动升级并落快照，旧快照、旧配置、旧 PATCH 路径都走得通
-# （别人的脚本里硬编码的旧段名不会因此断掉）。
-_LEGACY_ALIASES = {
-    "deepseek": "deepseek/deepseek-flash",   # 原 [brains.deepseek]
-    "glm": "z.ai/glm-5.4",                   # 原 [brains.glm]
-    "c150-economy": "c150/economy",
-    "c150-power": "c150/power",
-    "deepseek-v4-flash": "deepseek/deepseek-flash",
-    "deepseek-v4-pro": "deepseek/deepseek-v4-pro",
-    "fad0-economy": "fad0/auto",
-    "fad0-glm-5.3-flash": "fad0/glm-5.3-flash",
-    "fad0-power": "fad0/auto",
-    "glm-5.3": "z.ai/glm-5.4",
-    "glm-5.3-cn": "bigmodel/glm-5.4",
-    "glm-5.3-flash": "z.ai/glm-5.3-flash",
-    "glm-5.3-flash-cn": "bigmodel/glm-5.3-flash",
-    "kimi": "kimi/kimi-k3",
-    "minimax-m31-flash": "minimax/MiniMax-M3.1-Flash",
-    "minimax/MiniMax-M3.1-Flash-Preview": "minimax/MiniMax-M3.1-Flash",
-    "qwen-ai": "qwen-ai/qwen3.8-max",
-    "qwen-local": "4355/qwen3.8-27b",
-    "qwen3.8-flash": "volcengine/qwen3.8-flash",
-    "qwen4-local": "1917/Qwen4-35B-A3B-Q4_K_M",
-    "volcengine/deepseek-v4.1-flash": "volcengine/deepseek-v4.1-flash",
-    "volcengine/glm-5.4": "volcengine/glm-5.4",
-}
-
 
 def _load_pool() -> dict[str, dict]:
     """加载密钥池：一家厂商一个 [brains.X] 段。
@@ -144,8 +115,7 @@ def get_brain(name: str) -> dict | None:
 def validate_selection(bl: list[str]) -> list[str]:
     """校验大脑选择：非空、都在密钥池里、都有 key。失败抛 ValueError（带用户可读信息）。
 
-    返回**规范化列表**：老名自动升级为新名（_LEGACY_ALIASES——池条目改名后
-    旧快照里的名字仍走得通，升级结果由调用方落快照）。
+    返回**规范化列表**（段名已作废：池键只有 provider/model 一种写法）。
     create / patch 共用同一份断言——原先另一处手抄了一份等价检查，
     两处会各自漂移，收敛到这里。"""
     if not bl:
@@ -157,10 +127,7 @@ def validate_selection(bl: list[str]) -> list[str]:
         if b in pool:
             normalized.append(b)
             continue
-        nb = _LEGACY_ALIASES.get(b)
-        if nb and nb in pool:
-            normalized.append(nb)
-            continue
+        # 段名一律作废：池键只有 provider/model 一种写法（2026-12-10 起）
         raise ValueError(f"密钥池中没有这个大脑：{b}")
     dups = sorted({b for b in normalized if normalized.count(b) > 1})
     if dups:
