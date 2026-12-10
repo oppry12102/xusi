@@ -402,6 +402,9 @@ def _write_launcher(home: Path, source_dir: Path) -> Path:
     cfg = _cfg()
     win_home = _win_path(home)
     win_source = _win_path(source_dir)
+    # 互斥体名在 f-string 外算：表达式里带反斜杠要 Python ≥3.12（PEP 701），
+    # 3.11 宿主机（hdhz-nas）import 即炸——值提到外面，两版都能跑。
+    _mutex_name = _q("Local\\xusi-winsvc-" + home.name)
     content = (
         "$ErrorActionPreference = 'Stop'\n"
         f"$instanceHome = {_q(win_home)}\n"
@@ -418,7 +421,7 @@ def _write_launcher(home: Path, source_dir: Path) -> Path:
         "$dataDir = Join-Path $instanceHome 'data'\n"
         "New-Item -ItemType Directory -Force -Path $logDir,$dataDir | Out-Null\n"
         f"$mutex = New-Object System.Threading.Mutex($false, "
-        f"{_q('Local\\xusi-winsvc-' + home.name)})\n"
+        f"{_mutex_name})\n"
         "$got = $false\n"
         "try { $got = $mutex.WaitOne(0) } catch { $got = $true }\n"
         "if (-not $got) { exit 0 }\n"
