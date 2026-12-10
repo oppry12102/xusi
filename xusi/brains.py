@@ -26,12 +26,32 @@ from .config import get_config
 _OPTIONAL_FIELDS = ("temperature", "timeout", "price_prompt", "price_completion",
                     "context_window", "vision", "provider")
 
-# 老名 → 新名（池条目改名的一次性别名）：厂商段展开为多模型平级条目后，
-# 老段名（deepseek/glm）在池里查无此人——校验时自动升级并落快照，
-# 旧快照与旧配置的 PATCH 路径都走得通。
+# 老名 → 新名（池条目改名的别名表）：池键已从「段名」改为「provider/model」
+# （一个脑条目 = 一条路由；模型身份是跨提供商的第二层）。旧段名一律映射到
+# 新键——校验时自动升级并落快照，旧快照、旧配置、旧 PATCH 路径都走得通
+# （别人的脚本里硬编码的旧段名不会因此断掉）。
 _LEGACY_ALIASES = {
-    "deepseek": "deepseek-v4-flash",   # 原 [brains.deepseek] model = deepseek-v4-flash
-    "glm": "glm-5.3",                  # 原 [brains.glm] model = glm-5.2 → 平级新大脑
+    "deepseek": "deepseek/deepseek-flash",   # 原 [brains.deepseek]
+    "glm": "z.ai/glm-5.3",                   # 原 [brains.glm]
+    "c150-economy": "c150/economy",
+    "c150-power": "c150/power",
+    "deepseek-v4-flash": "deepseek/deepseek-flash",
+    "deepseek-v4-pro": "deepseek/deepseek-v4-pro",
+    "fad0-economy": "fad0/economy",
+    "fad0-glm-5.3-flash": "fad0/glm-5.3-flash",
+    "fad0-power": "fad0/power",
+    "glm-5.3": "z.ai/glm-5.3",
+    "glm-5.3-cn": "bigmodel/glm-5.3",
+    "glm-5.3-flash": "z.ai/glm-5.3-flash",
+    "glm-5.3-flash-cn": "bigmodel/glm-5.3-flash",
+    "kimi": "kimi/kimi-k3",
+    "minimax-m31-flash": "minimax/MiniMax-M3.1-Flash-Preview",
+    "qwen-ai": "qwen-ai/qwen3.8-max",
+    "qwen-local": "local/qwen3.8-27b",
+    "qwen3.8-flash": "volcengine/qwen3.8-flash",
+    "qwen4-local": "local/Qwen4-35B-A3B-Q4_K_M",
+    "volcengine/deepseek-v4.1-flash": "volcengine/deepseek-v4.1-flash",
+    "volcengine/glm-5.4": "volcengine/glm-5.4",
 }
 
 
