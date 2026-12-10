@@ -1092,7 +1092,9 @@ def main() -> int:
     pt_.add_argument("--name", default=None)
     pt_.add_argument("--note", default=None)
     pt_.add_argument("--brains", default=None,
-                     help="逗号分隔（池条目名 = provider/model；段名已作废，响亮拒绝）")
+                     help="逗号分隔（池条目名 = provider/model；段名已作废，响亮拒绝）。"
+                          "顺序即池序：第一条 = 主脑，其余 = 换腿次序——按成本类排："
+                          "聚合→自托管→月卡→付费（换腿先烧付费腿就等于绕过成本次序）")
     pt_.add_argument("--runtime", default=None,
                      choices=("systemd", "docker", "bare", "winsvc"))
     pt_.add_argument("--timezone", default=None,
