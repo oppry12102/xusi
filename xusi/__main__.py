@@ -1091,7 +1091,8 @@ def main() -> int:
     pt_.add_argument("--json", action="store_true", help="输出 JSON（remote 解析用）")
     pt_.add_argument("--name", default=None)
     pt_.add_argument("--note", default=None)
-    pt_.add_argument("--brains", default=None, help="逗号分隔（池条目名；老名自动升级）")
+    pt_.add_argument("--brains", default=None,
+                     help="逗号分隔（池条目名 = provider/model；段名已作废，响亮拒绝）")
     pt_.add_argument("--runtime", default=None,
                      choices=("systemd", "docker", "bare", "winsvc"))
     pt_.add_argument("--timezone", default=None,
