@@ -152,7 +152,15 @@ def order_by_cost(chosen: list[str], pool: dict[str, dict] | None = None) -> lis
     if unknown:
         print(f"[xusi] 池条目未声明 cost_class（{'、'.join(unknown)}）——按最贵（paid）"
               f"排后并告警；合法类：{'、'.join(COST_CLASSES)}", file=sys.stderr)
-    ranked = sorted(chosen, key=lambda b: rank[b])
+    # 同类内：**auto（托底入口）排第一**——主脑（第一条）要是那个"什么都行的"
+    # 入口；同类的点名腿（fad0/glm-5.3-flash 之类）是给大脑点名用的调色板，
+    # 排在它前面会把主脑变成某一条点名腿（现场验证踩过：主脑从 fad0/auto 变成了
+    # fad0/glm-5.3-flash）。其余同类腿保持管理员给的相对序。
+    def _k(b):
+        spec = pool.get(b) or {}
+        is_auto = str(spec.get("model") or "").strip().lower() == "auto"
+        return (rank[b], 0 if is_auto else 1)
+    ranked = sorted(chosen, key=_k)
     if len(ranked) > 1 and cls[ranked[0]] == "self":
         for i, b in enumerate(ranked):
             if cls[b] != "self":

@@ -20,6 +20,14 @@ def test_sorted_by_cost_class_stable_within_class():
         ["a", "s", "m1", "m2", "pd"]
 
 
+def test_auto_entrance_is_first_within_its_class():
+    """托底入口（model=auto）要排同类第一：主脑＝第一条，不能是某条点名腿。"""
+    p = _pool(named={"cost_class": "agg", "model": "glm-5.3-flash"},
+              auto={"cost_class": "agg", "model": "auto"},
+              m={"cost_class": "month"})
+    assert brains.order_by_cost(["named", "auto", "m"], p) == ["auto", "named", "m"]
+
+
 def test_selfhost_not_first_when_other_legs_exist():
     p = _pool(s={"cost_class": "self"}, m={"cost_class": "month"})
     out = brains.order_by_cost(["s", "m"], p)
