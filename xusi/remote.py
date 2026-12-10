@@ -543,15 +543,33 @@ def scp_from(h: dict, remote_path: str, local: Path) -> None:
 
 def build_code_tar() -> Path:
     """打代码包：xusi/ + docs/ + versions/（结构性排除 etc/instances/.git/.venv
-    ——数据目录永远不进 tar，推送不可能覆盖远端数据）。"""
+    ——数据目录永远不进 tar，推送不可能覆盖远端数据）。
+
+    **versions/ 只带最新一个内核 zip**（+ 其 .sha256）：历史 zip 有 60 多个、30MB，
+    每次推代码都整包带过去 → 慢链路主机会超时（2026-12-10 实测 tx-sv-1/sv-2
+    反复超时）。远端已推到的旧 zip 留在原地（tar 只覆盖不删），新 agent 需要
+    旧版本时用远端自有的那份；控制端按需另推。
+    """
     root = ROOT.parent
     tar_path = Path(tempfile.mkdtemp(prefix="xusi-tar-")) / "xusi-code.tgz"
     with tarfile.open(tar_path, "w:gz") as tf:
-        for sub in ("xusi/xusi", "xusi/docs", "xusi/versions"):
+        for sub in ("xusi/xusi", "xusi/docs"):
             for p in sorted((root / sub).rglob("*")):
                 if "__pycache__" in p.parts or p.suffix == ".pyc":
                     continue
                 tf.add(p, arcname=p.relative_to(root))
+        # versions/：只带最新一个 zip（按仓库自己的版本序）+ 其 sha256
+        from . import versions as _v
+        try:
+            lst = _v.list_versions()
+        except Exception:
+            lst = []
+        if lst:
+            newest = lst[0]["file"]                      # list_versions：新→旧
+            for name in (newest, newest + ".sha256"):
+                f = root / "xusi" / "versions" / name
+                if f.is_file():
+                    tf.add(f, arcname=f.relative_to(root))
     return tar_path
 
 
