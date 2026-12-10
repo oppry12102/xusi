@@ -55,3 +55,6 @@ services/stocksim/data/s2/alerts.log
 services/stocksim/data/s2/state.json
 # 运行日志（股票舰队等运行时产物，永不入库）
 services/stocksim/data/*.log
+
+# 评审文档（未跟踪）——别让它挡住 git pull
+docs/kernel-v2.10.33-review-fixes.md

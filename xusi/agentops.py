@@ -209,13 +209,31 @@ def _resolve_source_choice(src_ver: str) -> str:
     return avail[0]["version"]   # list_versions 已按版本号新→旧排序
 
 
-def _validate_brains(bl: list[str]) -> list[str]:
-    """校验大脑列表，返回规范化列表（老名已升级为新名——见 brains.py
-    validate_selection；create / patch 共用同一份断言）。"""
+def _validate_brains(bl: list[str], owner: str = "") -> list[str]:
+    """校验大脑列表，返回**按成本序排好**的规范化列表（见 brains.py
+    validate_selection；create / patch 共用同一份断言 ⇒ 池序只有这一处口径）。
+
+    **自指守卫**（owner = 该智能体自己的 id，如 agent-fad0）：聚合腿的 provider
+    就是那个网关自己的名字（provider = 票主）——若某智能体挂了**自己**的聚合腿，
+    就是网关调网关（fad0 → fad0）⇒ 成环、请求回旋。故大声拒绝。"""
     try:
-        return brains.validate_selection(bl)
+        out = brains.validate_selection(bl)
     except ValueError as e:
         raise AgentError(str(e)) from None
+    if owner:
+        own = str(owner).strip().lower()
+        if own.startswith("agent-"):
+            own = own[len("agent-"):]
+        bad = []
+        for b in out:
+            spec = brains.get_brain(b) or {}
+            if str(spec.get("provider") or "").strip().lower() == own:
+                bad.append(b)
+        if bad:
+            raise AgentError(
+                f"自指：{owner} 不能挂自己的聚合腿（{', '.join(bad)}）——"
+                f"网关调网关会成环（provider 就是那个网关自己）")
+    return out
 
 
 _ROOTS_CAP = 8            # [[roots]] 条目封顶（互为备份，8 个足够）
@@ -493,7 +511,7 @@ def create_agent(name: str, mission: str, brain_list: list[str], *,
     runtime = (runtime or "").strip() or cfg.default_runtime
     if runtime not in ("systemd", "docker", "bare", "winsvc"):
         raise AgentError(f"runtime 只能是 systemd / docker / bare / winsvc：{runtime!r}")
-    brain_list = _validate_brains(brain_list)
+    brain_list = _validate_brains(brain_list, owner=str(agent_id or ""))
     # 时区：显式给的过 ZoneInfo 校验；缺省 = xusi 宿主系统时区（回退管理面配置）
     tz_raw = (timezone or "").strip()
     tz = _validate_timezone(tz_raw) if tz_raw else _system_tz()
@@ -1095,7 +1113,8 @@ def patch_agent(agent_id: str, changes: dict, *, apply_restart: bool = False) ->
     # brains.toml 的 key 后对 agent 做任意 PATCH 即触发重渲染，下次呼吸生效）。
     brains_new = None
     if "brains" in changes:
-        bl = _validate_brains([str(b) for b in (changes["brains"] or [])])
+        bl = _validate_brains([str(b) for b in (changes["brains"] or [])],
+                               owner=str(agent_id))
         _rewrite_brain_sections(agent, bl)
         registry.update_agent(agent_id, {"brains": bl})   # 快照即真相（卡片/状态 tab）
         brains_new = bl
