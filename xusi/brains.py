@@ -24,7 +24,7 @@ from .config import get_config
 # （no_think_dialect 已随内核 v2.9.73 语义键层退役；tier 随内核 v2.9.78 档位
 # 退役——池不分档，配置序就是经济排序）
 _OPTIONAL_FIELDS = ("temperature", "timeout", "price_prompt", "price_completion",
-                    "context_window", "vision")
+                    "context_window", "vision", "provider")
 
 # 老名 → 新名（池条目改名的一次性别名）：厂商段展开为多模型平级条目后，
 # 老段名（deepseek/glm）在池里查无此人——校验时自动升级并落快照，
