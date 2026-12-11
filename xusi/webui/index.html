@@ -1142,17 +1142,19 @@ $("#e-tab-opt-btn").onclick = () => switchEditTab("opt");
 
 function renderBrainChecks(containerSel, defaults) {
   const defs = new Set(defaults || []);
-  // 四竖列分组：按量 / 月卡 / 聚合 / 免费——条目只显名字，整列全选点列首复选框；
-  // 细节（model、缺key）进 hover 提示。以后按量计费的新脑，把名前缀加进 PAYG 即归列；
-  // 聚合 = 网关中转（c150/fad0 自聚合上游），免费 = 自托管（qwen-local / qwen4-* 本地 llama-server）
-  const PAYG = ["deepseek", "volcengine/", "qwen3.8-flash"];
+  // 四竖列分组：**按池条目自己声明的 group 字段**（不再按名字前缀嗅探——provider/model
+  // 命名下前缀嗅探已失效：月卡腿会全落进"其他"列）。分组＝档位，不是计费：
+  // 免费 = 本地免费（自托管）+ 云免费档；pro = pro 档（glm-5.4 / minimax-M4 / kimi-k3.1-pro…）；
+  // flash = flash 档（glm-5.3-flash / minimax-m3.1-flash / 火山 flash / deepseek-flash）；
+  // 聚合 = fad0 / c150 网关中转（它自己按成本序选腿）。条目只显名字，整列全选点列首复选框；
+  // 细节（model、缺key）进 hover 提示。
   const GROUPS = [
-    { title: "按量", test: n => PAYG.some(p => n.startsWith(p)) },
-    { title: "月卡", test: n => /^(glm|kimi|minimax|qwen-ai)/.test(n) },
-    { title: "聚合", test: n => n.startsWith("c150") || n.startsWith("fad0") },
-    { title: "免费", test: n => n === "qwen4-local" || /^qwen4-\d/.test(n) || n.startsWith("qwen-local") },
+    { title: "免费", cls: "free" },
+    { title: "pro", cls: "pro" },
+    { title: "flash", cls: "flash" },
+    { title: "聚合", cls: "agg" },
   ];
-  const groups = GROUPS.map(g => ({ ...g, items: _brainsPool.filter(b => g.test(b.name)) }));
+  const groups = GROUPS.map(g => ({ ...g, items: _brainsPool.filter(b => (b.group || "") === g.cls) }));
   const known = new Set(groups.flatMap(g => g.items.map(b => b.name)));
   groups.push({ title: "其他", test: null, items: _brainsPool.filter(b => !known.has(b.name)) });
   groups.sort((a, b) => a.items.length - b.items.length);   // 列按条目数从少到多，齐整

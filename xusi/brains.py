@@ -96,14 +96,41 @@ def pool_specs() -> dict[str, dict]:
     return _load_pool()
 
 
+# ── 选择面分组（给人看的；与 cost_class 是两个轴）──
+# cost_class = 计费/额度类（池序按它排：换腿次序＝成本次序）；
+# group = **档位分组**（免费 / pro / flash / 聚合），决定创建时脑怎么分组选。
+# 主人 12-11 定：免费＝本地免费（自托管）＋云免费档（flash 档免费）；
+# pro＝pro 档（glm-5.4、minimax-M4、kimi-k3.1-pro 等，含按量 pro）；
+# flash＝flash 档（glm-5.3-flash、minimax-m3.1-flash、火山 flash、deepseek-flash）；
+# 聚合＝fad0 / c150 网关中转（它自己按成本序选腿）。
+GROUPS = ("free", "pro", "flash", "agg")
+_GROUP_TITLES = {"free": "免费", "pro": "pro", "flash": "flash", "agg": "聚合"}
+
+
+def group_of(spec: dict) -> str:
+    """池条目的选择面分组（未声明 ⇒ 空串，落"其他"列，不猜）。"""
+    g = str(spec.get("group") or "").strip().lower()
+    return g if g in GROUPS else ""
+
+
+def group_members(group: str, pool: dict | None = None) -> list[str]:
+    """某组的池条目名（按池序）——CLI --brains-group 用。"""
+    pool = _load_pool() if pool is None else pool
+    g = str(group or "").strip().lower()
+    if g not in GROUPS:
+        raise ValueError(f"脑分组只有 {', '.join(GROUPS)}（没有 {group!r}）")
+    return [n for n, spec in pool.items() if group_of(spec) == g]
+
+
 def pool_summary() -> list[dict]:
-    """对外展示（绝不回 api_key）：名称、model、是否已配 key。"""
+    """对外展示（绝不回 api_key）：名称、model、是否已配 key、选择面分组。"""
     return [
         {
             "name": name,
             "base_url": str(spec.get("base_url", "")),
             "model": str(spec.get("model", "")),
             "has_key": bool(spec.get("api_key")),
+            "group": group_of(spec),
         }
         for name, spec in _load_pool().items()
     ]

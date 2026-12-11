@@ -488,6 +488,20 @@ def _parse_roots(items: list[str]) -> list[dict]:
     return roots
 
 
+def _brains_group_list(group: str) -> tuple[list[str], str]:
+    """--brains-group ⇒ 该档位组的池条目（按池序）。返回 (条目, 错误文案)。
+
+    组名不认识 ⇒ 错误文案（非空）；组在池里没条目 ⇒ 错误文案（非空）。"""
+    from . import brains as _brains
+    try:
+        names = _brains.group_members(str(group or ""))
+    except ValueError as e:
+        return [], str(e)
+    if not names:
+        return [], f"脑分组 {group!r} 在池里没有条目"
+    return names, ""
+
+
 def cmd_create(args) -> int:
     from . import agentops
     from . import dockerctl, systemdctl, winsvcctl
@@ -508,10 +522,19 @@ def cmd_create(args) -> int:
                   f"{', '.join(sorted(_dropped))}", file=sys.stderr)
         body = {k: v for k, v in body.items() if k in _ok}
     else:
+        brain_list = [b for b in args.brains.split(",") if b.strip()]
+        if args.brains_group:
+            if brain_list:
+                print("error: --brains 与 --brains-group 二选一", file=sys.stderr)
+                return 2
+            brain_list, err = _brains_group_list(args.brains_group)
+            if err:
+                print(f"error: {err}", file=sys.stderr)
+                return 2
         body = {
             "name": args.name,
             "mission": _arg_text(args.mission),
-            "brain_list": [b for b in args.brains.split(",") if b.strip()],
+            "brain_list": brain_list,
             "budgets": json.loads(args.budgets) if args.budgets else None,
             "note": args.note or "",
             "source_version": args.source_version or "",
@@ -580,7 +603,16 @@ def cmd_patch(args) -> int:
         changes["name"] = args.name
     if args.note is not None:
         changes["note"] = args.note
-    if args.brains is not None:
+    if args.brains is not None and getattr(args, "brains_group", None):
+        print("error: --brains 与 --brains-group 二选一", file=sys.stderr)
+        return 2
+    if getattr(args, "brains_group", None):
+        _grp, _err = _brains_group_list(args.brains_group)
+        if _err:
+            print(f"error: {_err}", file=sys.stderr)
+            return 2
+        changes["brains"] = _grp
+    elif args.brains is not None:
         changes["brains"] = [b.strip() for b in args.brains.split(",") if b.strip()]
     if args.runtime:
         changes["runtime"] = args.runtime
@@ -1054,6 +1086,9 @@ def main() -> int:
     c_.add_argument("--name", default="")
     c_.add_argument("--mission", default="", help="mission 文本；@file 读文件")
     c_.add_argument("--brains", default="", help="逗号分隔，首个为默认大脑")
+    c_.add_argument("--brains-group", default="",
+                     help="按档位整组选脑：free(免费) / pro(pro 档) / flash(flash 档) / agg(聚合)；"
+                          "与 --brains 二选一。整组选时池序仍由 xusi 按成本类排")
     c_.add_argument("--runtime", default="", help="systemd / docker / bare / winsvc（缺省取配置默认）")
     c_.add_argument("--budgets", default=None, help="JSON 字符串")
     c_.add_argument("--note", default=None)
@@ -1091,6 +1126,8 @@ def main() -> int:
     pt_.add_argument("--json", action="store_true", help="输出 JSON（remote 解析用）")
     pt_.add_argument("--name", default=None)
     pt_.add_argument("--note", default=None)
+    pt_.add_argument("--brains-group", default=None,
+                     help="按档位整组选脑：free / pro / flash / agg；与 --brains 二选一")
     pt_.add_argument("--brains", default=None,
                      help="逗号分隔（池条目名 = provider/model；段名已作废，响亮拒绝）。"
                           "顺序由 xusi 按成本类自动排（聚合→自托管→月卡→付费）："
