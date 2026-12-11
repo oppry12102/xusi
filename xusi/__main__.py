@@ -313,8 +313,6 @@ def _brains_cfg_audit() -> list[str]:
             out.append(f"池条目 {name!r} 缺 api_key")
         if not ent.get("base_url"):
             out.append(f"池条目 {name!r} 缺 base_url")
-        if ent.get("tier") not in ("power", "economy"):
-            out.append(f"池条目 {name!r} tier={ent.get('tier')!r}（应 power/economy）")
         pool[name] = ent
     for a in registry.list_agents():
         aid = a["id"]
