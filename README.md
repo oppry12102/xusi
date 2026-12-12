@@ -173,10 +173,20 @@ xusi/
   再轮到月卡/免费腿（绕开"免费先用、其次月卡、最后付费"的次序）。
   主脑（第一条）不作自托管腿（自托管是我们的共享机，有占比闸）；**未声明
   `cost_class` 的条目按最贵处理并大声告警**（没声明就是没声明，不猜，也不把未知当便宜）。
-- **两个聚合网关同构**（2026-12-11）：`fad0/auto` 与 `c150/auto` 各是**单入口**
-  （c150 的 `c150/power` + `c150/economy` 已取消），聚合逻辑同一条成本线 v1
-  （`quota_class` 五类排序：免费先用→月卡→付费、付费用完为止、daily 安全线 50 +
-  例行 900/保留 100、自托管占比 20%、点名 provider/model 钉死 / 裸模型名同族任选允许切换）。
+- **两个聚合网关**（2026-12-12 起 fad0 三入口、c150 单入口）：
+  - `fad0/auto`：尽力服务的托底入口，瀑布流（成本线 v1：`quota_class` 五类排序，
+    免费先用→月卡→付费、付费用完为止、daily 安全线 50 + 例行 900/保留 100、
+    自托管占比 20%、点名 provider/model 钉死 / 裸模型名同族任选允许切换）。
+  - `fad0/pro`、`fad0/flash`（2026-12-12 主人令新增）：两个**质量档**，各用**独立的
+    token key**，只能调本档（越权 403）；档内固定顺序换腿，**档内全灭 503 不降级**。
+    pro = bigmodel/glm-5.4 → z.ai/glm-5.4 → minimax/MiniMax-M4 → kimi/k3.1-pro →
+    qwen-ai/qwen4-max（不设配额；pro 的腿不进 auto，auto 不消耗 pro 额度）；
+    flash = 两家 glm-5.3-flash、MiniMax-M3.1-Flash、4355/qwen3.8-27b、1917/Qwen4-35B
+    （与 auto 共用这五条腿）。现役 `fad0/auto` 钥匙是全能的，也可显式调 `pro`/`flash`。
+  - `c150/auto`：互备网关，**只有 auto**（不同步 pro/flash；`c150/power` + `c150/economy` 已取消）。
+  - **建号注意**：xusi 在同成本类里把 `*/auto` 入口排第一，脑单一旦带 `fad0/auto`，
+    主脑就是 auto——「pro 主脑 + auto 兜底」排不出来；要用质量档就只给
+    `fad0/pro`（或 `fad0/pro,fad0/flash`）。
 - **付费腿只留在 fad0 里当兜底**：DeepSeek 只作为 fad0 注册表里的付费兜底腿，
   **我方池不再放 DeepSeek 直连腿**（2026-12-11 取消 `deepseek/deepseek-flash`、
   `deepseek/deepseek-v4-pro`）——理由不是省事，是**闸**：付费日闸（¥10/日）只在 fad0
@@ -186,7 +196,7 @@ xusi/
   **经网关点名别人的模型不建腿**——那键名与实际承力腿不同名，是影子
   （如 `fad0/glm-5.3-flash`：承力其实是 z.ai/bigmodel 的 glm-5.3-flash）。
   要那个模型就用**直连腿**（`bigmodel/glm-5.3-flash` 等）；聚合腿只提供它**自己的**
-  入口（`fad0/auto`、`c150/power`…）。2026-12-11 按此取消 `fad0/glm-5.3-flash`，
+  入口（`fad0/auto`、`fad0/pro`、`fad0/flash`、`c150/auto`）。2026-12-11 按此取消 `fad0/glm-5.3-flash`，
   持有者（215 四员 + ea9c）改挂直连腿。
 - **选择面分组 `group`**（管理面元数据，内核不认、不渲染）：`free` 免费（自托管＋云免费档）
   / `pro` pro 档 / `flash` flash 档 / `agg` 聚合。创建对话框按此分四列
