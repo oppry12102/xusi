@@ -182,7 +182,9 @@ def find_host(name: str) -> dict:
 
 
 _COMMON_OPTS = ("-o", "BatchMode=no", "-o", "StrictHostKeyChecking=accept-new",
-                "-o", f"ConnectTimeout={SSH_TIMEOUT}", "-o", "GSSAPIAuthentication=no")
+                "-o", f"ConnectTimeout={SSH_TIMEOUT}", "-o", "GSSAPIAuthentication=no",
+                "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=2",
+                "-o", "Compression=yes")
 
 
 def _mux_path(h: dict, kind: str, opts: dict) -> str:
@@ -324,9 +326,11 @@ def run_remote(h: dict, cmd: str, *, timeout: int = 300) -> subprocess.Completed
         raise RemoteError("本机缺少 ssh/sshpass（或 proxy 链路缺 nc）——控制端先 "
                           "sudo apt-get install sshpass netcat-openbsd")
     except subprocess.TimeoutExpired:
+        reset_mux(h)
         invalid_link(h)
         raise RemoteError(f"远端命令超时（{timeout}s）：{cmd[:80]}")
     if cp.returncode == 255:
+        reset_mux(h)      # 僵死/断链的 mux 立刻拆掉，不让它继续毒害后续所有复用请求
         invalid_link(h)   # ssh 连接层失败（连不上/认证失败）——下次重新竞速
     return cp
 
@@ -640,6 +644,51 @@ def remote_agent_op(h: dict, op: str, argv: list[str], *, timeout: int = 300
     return xusi_cmd(h, [op] + argv, timeout=timeout)
 
 
+def remote_agent_status(h: dict, agent_id: str, *, timeout: int = 30) -> dict:
+    """单查 1 个远端 agent 状态（详情「状态」tab）：inline python 直调远端
+    agentops.status(agent_id)，免跑全机 list_status，且兼容未升级的存量远端。"""
+    d = h.get("dir", REMOTE_DIR)
+    py = h.get("python", REMOTE_PY)
+    code = ("import json,sys; from xusi import agentops; "
+            "print(json.dumps(agentops.status(sys.argv[1]), ensure_ascii=False))")
+    cp = run_remote(h, f"cd {d} && {py} -c {shlex.quote(code)} {shlex.quote(agent_id)}",
+                    timeout=timeout)
+    if cp.returncode != 0:
+        err = (cp.stderr or cp.stdout or "").strip().splitlines()
+        msg = err[-1] if err else f"rc={cp.returncode}"
+        if msg.startswith("xusi.agentops.AgentError: "):
+            msg = msg[len("xusi.agentops.AgentError: "):]
+        raise RemoteError(msg)
+    try:
+        return json.loads(cp.stdout)
+    except Exception:
+        raise RemoteError("远端状态输出不是 JSON（远端版本过旧？先 remote upgrade）")
+
+
+def remote_mailbox_both(h: dict, agent_id: str, *, limit: int = 50,
+                        timeout: int = 30) -> dict:
+    """单次 SSH 同取 outbox + inbox（详情「管理员」tab）：减少一次并发 SSH 往返
+    与 mux 争抢，且无需远端升级。"""
+    d = h.get("dir", REMOTE_DIR)
+    py = h.get("python", REMOTE_PY)
+    code = ('import json,sys; from xusi import agentops; '
+            'aid,lim=sys.argv[1],int(sys.argv[2]); '
+            'print(json.dumps({"outbox":agentops.mailbox(aid,limit=lim,box="outbox"),'
+            '"inbox":agentops.mailbox(aid,limit=lim,box="inbox")}, ensure_ascii=False))')
+    cp = run_remote(h, f"cd {d} && {py} -c {shlex.quote(code)} "
+                     f"{shlex.quote(agent_id)} {int(limit)}", timeout=timeout)
+    if cp.returncode != 0:
+        err = (cp.stderr or cp.stdout or "").strip().splitlines()
+        msg = err[-1] if err else f"rc={cp.returncode}"
+        if msg.startswith("xusi.agentops.AgentError: "):
+            msg = msg[len("xusi.agentops.AgentError: "):]
+        raise RemoteError(f"收信失败：{msg}")
+    try:
+        return json.loads(cp.stdout)
+    except Exception:
+        raise RemoteError("远端邮箱输出不是 JSON（远端版本过旧？先 remote upgrade）")
+
+
 # ── 接入 / 升级 ──────────────────────────────────────────────────────────
 
 
@@ -673,12 +722,19 @@ def _push_code(h: dict) -> None:
 
 def reset_mux(h: dict) -> None:
     """关掉该机全部链路的保温连接——强制下一命令走新会话（如刚改过用户组，
-    复用中的会话还带旧组）。"""
+    或 TCP 半开僵死超时）。带短超时与 socket 文件清理兜底，永不卡死。"""
     target = f"{h['user']}@{h['host']}"
     for kind, opts in _link_candidates(h):
-        subprocess.run(["ssh", "-O", "exit", "-o",
-                        f"ControlPath={_mux_path(h, kind, opts)}", target],
-                       capture_output=True)
+        mp = _mux_path(h, kind, opts)
+        try:
+            subprocess.run(["ssh", "-O", "exit", "-o", f"ControlPath={mp}", target],
+                           capture_output=True, timeout=5)
+        except (subprocess.TimeoutExpired, OSError):
+            pass
+        try:
+            Path(mp).unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def install_reconcile_host(h: dict) -> bool:

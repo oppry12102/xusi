@@ -81,15 +81,15 @@ async def api_remote_create(req: CreateAgentReq, host: str = Query(...),
 @router.get("/api/remote/agents/{agent_id}")
 async def api_remote_agent(agent_id: str, host: str = Query(...),
                            _rec: dict = Depends(require_admin)) -> dict:
-    """单个远端 agent 簿记 + 进程态（详情抽屉「状态」tab）。"""
+    """单个远端 agent 簿记 + 进程态（详情抽屉「状态」tab；单查 1 员，不拉全机）。"""
     h = _host(host)
-    res = await asyncio.to_thread(remote.remote_status, h)
-    if "error" in res:
-        raise HTTPException(400, res["error"])
-    for row in res.get("rows", []):
-        if row.get("id") == agent_id:
-            return row
-    raise HTTPException(404, f"远端 {h.get('name', host)} 上没有 agent {agent_id}")
+    try:
+        return await asyncio.to_thread(remote.remote_agent_status, h, agent_id, timeout=30)
+    except remote.RemoteError as e:
+        msg = str(e)
+        if "不存在" in msg or "没有" in msg:
+            raise HTTPException(404, msg) from None
+        raise HTTPException(400, msg) from None
 
 
 @router.patch("/api/remote/agents/{agent_id}")
@@ -128,11 +128,20 @@ async def api_remote_mail(agent_id: str, req: MailReq, host: str = Query(...),
 async def api_remote_mailbox(agent_id: str, host: str = Query(...),
                              limit: int = 50, box: str = "outbox",
                              _rec: dict = Depends(require_admin)) -> dict:
-    """收信（远端 CLI mailbox --json）。"""
+    """收信（远端 CLI mailbox --json；box=both 单次 SSH 同取 outbox+inbox）。"""
     h = _host(host)
-    cp = await asyncio.to_thread(remote.remote_agent_op, h, "mailbox",
-                                 [agent_id, "--json", "--limit", str(limit),
-                                  "--box", box])
+    if box == "both":
+        try:
+            return await asyncio.to_thread(
+                remote.remote_mailbox_both, h, agent_id, limit=limit, timeout=30)
+        except remote.RemoteError as e:
+            raise HTTPException(400, str(e)) from None
+    try:
+        cp = await asyncio.to_thread(remote.remote_agent_op, h, "mailbox",
+                                     [agent_id, "--json", "--limit", str(limit),
+                                      "--box", box], timeout=30)
+    except remote.RemoteError as e:
+        raise HTTPException(400, str(e)) from None
     _check(cp, "收信")
     try:
         return json.loads(cp.stdout)
@@ -147,8 +156,11 @@ async def api_remote_sessions(agent_id: str, host: str = Query(...),
     """会话索引：远端 CLI sessions --json（事实账 session_end 行——文件通道，
     不反代）。"""
     h = _host(host)
-    cp = await asyncio.to_thread(remote.remote_agent_op, h, "sessions",
-                                 [agent_id, "--limit", str(limit)])
+    try:
+        cp = await asyncio.to_thread(remote.remote_agent_op, h, "sessions",
+                                     [agent_id, "--limit", str(limit)], timeout=30)
+    except remote.RemoteError as e:
+        raise HTTPException(400, str(e)) from None
     _check(cp, "会话索引")
     try:
         return json.loads(cp.stdout)
@@ -163,8 +175,11 @@ async def api_remote_session_detail(agent_id: str, session_id: str,
     """单口呼吸完整总结：远端 CLI sessions <sid>（读存档 result 段——文件通道，
     不反代；与本地 /api/agents/{id}/sessions/{sid} 同构）。"""
     h = _host(host)
-    cp = await asyncio.to_thread(remote.remote_agent_op, h, "sessions",
-                                 [agent_id, session_id])
+    try:
+        cp = await asyncio.to_thread(remote.remote_agent_op, h, "sessions",
+                                     [agent_id, session_id], timeout=30)
+    except remote.RemoteError as e:
+        raise HTTPException(400, str(e)) from None
     _check(cp, "会话详情")
     try:
         return json.loads(cp.stdout)
@@ -177,11 +192,13 @@ async def api_remote_events(agent_id: str, host: str = Query(...),
                             limit: int = 80,
                             _rec: dict = Depends(require_admin)) -> dict:
     """事件流：远端 CLI events（与本地观察通道同一条 agentops.observe 实现——
-    ssh 过去在远端本机 curl 127.0.0.1，token 现取，agent 端口零暴露）。
-    一次性快照（内存环形缓冲，进程重启清零），不是直播。"""
+    ssh 过去在远端本机读落盘文件，agent 端口零暴露）。"""
     h = _host(host)
-    cp = await asyncio.to_thread(remote.remote_agent_op, h, "events",
-                                 [agent_id, "--limit", str(limit)])
+    try:
+        cp = await asyncio.to_thread(remote.remote_agent_op, h, "events",
+                                     [agent_id, "--limit", str(limit)], timeout=30)
+    except remote.RemoteError as e:
+        raise HTTPException(400, str(e)) from None
     _check(cp, "读事件流")
     try:
         return json.loads(cp.stdout)
@@ -194,7 +211,11 @@ async def api_remote_boot(agent_id: str, host: str = Query(...),
                           _rec: dict = Depends(require_admin)) -> dict:
     """Boot 自述：远端 CLI boot（读磁盘 workspace/BOOT.md，agent 停机也能看）。"""
     h = _host(host)
-    cp = await asyncio.to_thread(remote.remote_agent_op, h, "boot", [agent_id])
+    try:
+        cp = await asyncio.to_thread(remote.remote_agent_op, h, "boot",
+                                     [agent_id], timeout=30)
+    except remote.RemoteError as e:
+        raise HTTPException(400, str(e)) from None
     _check(cp, "读 BOOT.md")
     try:
         return json.loads(cp.stdout)
@@ -257,7 +278,7 @@ async def api_remote_fs_list(agent_id: str, host: str = Query(...), path: str = 
     """远端列目录（「文件」tab；path 为空 = 根视图）。"""
     h = _host(host)
     try:
-        return await asyncio.to_thread(remote.fs_list, h, agent_id, path)
+        return await asyncio.to_thread(remote.fs_list, h, agent_id, path, timeout=30)
     except remote.RemoteError as e:
         raise HTTPException(400, str(e)) from None
 
@@ -271,7 +292,7 @@ async def api_remote_fs_file(agent_id: str, host: str = Query(...), path: str = 
     h = _host(host)
     if mode == "text":
         try:
-            return await asyncio.to_thread(remote.fs_read, h, agent_id, path)
+            return await asyncio.to_thread(remote.fs_read, h, agent_id, path, timeout=45)
         except remote.RemoteError as e:
             raise HTTPException(400, str(e)) from None
     # 临时文件必须活到流式响应送完——mkdtemp + BackgroundTask 清理

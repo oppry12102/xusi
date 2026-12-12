@@ -351,7 +351,7 @@
 <!-- 详情抽屉 -->
 <div id="drawer">
   <div class="dh"><span class="nm" id="d-nm"></span><span class="aid mono" id="d-id" style="color:var(--sub);font-size:12px"></span>
-    <button id="d-refresh" onclick="loadDetail()" style="margin-left:auto" title="手动刷新">⟳</button>
+    <button id="d-refresh" onclick="loadDetail(true)" style="margin-left:auto" title="手动刷新">⟳</button>
     <button id="d-edit" onclick="openEdit(cur)" hidden>✎ 改参</button>
     <button onclick="closeDetail()" title="关闭并恢复看板 15s 自动刷新">✕</button></div>
   <div id="tabs"></div>
@@ -768,9 +768,11 @@ async function loadScopes() {
   sel.hidden = !scopeHosts.length;
 }
 
+let refreshAbort = null;
+let refreshing = false;
 function setPoll() {
   if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
-  if (tok) pollTimer = setInterval(refresh, scope === "local" ? 15000 : 30000);
+  if (tok) pollTimer = setInterval(() => refresh(false, true), scope === "local" ? 15000 : 30000);
 }
 $("#sel-scope").addEventListener("change", e => {
   scope = e.target.value;
@@ -796,13 +798,19 @@ $("#btn-stopped").onclick = () => {
   localStorage.setItem("xusi_show_stopped", showStopped ? "1" : "0");
   renderCards(agentsCache);
 };
-async function refresh(first = false) {
+async function refresh(first = false, fromPoll = false) {
   if (!tok) { setLogin(); return; }
+  if (fromPoll && refreshing) return;   // 防重入：上一轮远端轮询未返时不叠发
   if (first && !pollTimer) setPoll();
+  if (refreshAbort) refreshAbort.abort();
+  const ac = new AbortController();
+  refreshAbort = ac;
+  refreshing = true;
+  const sig = {signal: ac.signal};
   try {
     const [h, who] = await Promise.all([
-      fetch("/api/health").then(r => r.json()),
-      api("/api/whoami")]);
+      fetch("/api/health", sig).then(r => r.json()),
+      api("/api/whoami", sig)]);
     me = who;
     meAdmin = (who.role === "admin");
     // 专属模式：收敛 header 入口（loadScopes 对非 admin 提前 return，
@@ -820,21 +828,27 @@ async function refresh(first = false) {
     $("#ver").textContent = "v" + h.version;
     $("#login-tip").hidden = true;
     await loadScopes();
+    if (ac.signal.aborted) return;
     if (scope === "local") {
-      const list = await api("/api/agents");
+      const list = await api("/api/agents", sig);
       agentsCache = list;
       $("#hstate").textContent = meAdmin
         ? `管理员 · ${list.length} 个 agent`
         : `专属模式 · ${who.name || who.agent_id}`;
       renderCards(list);
     } else {
-      await refreshRemote();
+      await refreshRemote(sig);
     }
-  } catch (e) { if (String(e.message) !== "401") $("#summary").textContent = "⚠ " + e.message; }
+  } catch (e) {
+    if (e && e.name === "AbortError") return;
+    if (String(e.message) !== "401") $("#summary").textContent = "⚠ " + e.message;
+  } finally {
+    if (refreshAbort === ac) { refreshing = false; refreshAbort = null; }
+  }
 }
 
-async function refreshRemote() {
-  const r = await api(`/api/remote/status?host=${encodeURIComponent(scope)}`);
+async function refreshRemote(sig = {}) {
+  const r = await api(`/api/remote/status?host=${encodeURIComponent(scope)}`, sig);
   const res = (r.results || [])[0] || {};
   agentsCache = res.rows || [];
   $("#hstate").textContent = `远端 ${scope} · ${agentsCache.length} 个 agent`;
@@ -1108,7 +1122,7 @@ async function switchDefault(id, name) {
     await api(path, {method: "PATCH",
       body: JSON.stringify({brains: [name, ...rest]})});  // 前置重排 = 切换默认
     refresh();
-    if (cur === id) loadDetail();                         // 抽屉开着就刷详情
+    if (cur === id) loadDetail(true);                     // 抽屉开着就强刷详情
   } catch (e) { alert(e.message); }
 }
 
@@ -1304,13 +1318,15 @@ async function openDetail(id) {
   clearInterval(pollTimer); pollTimer = null;
   loadDetail();
 }
+let detailAbort = null;
 function closeDetail() {
+  if (detailAbort) { detailAbort.abort(); detailAbort = null; }
   cur = null; drawer.classList.remove("open");
   if (!pollTimer && tok) refresh(true);
 }
 function switchTab(t) {
   if ((t === "管理员" || t === "同伴") && curTab !== t) mailToBottom = true;
-  curTab = t; loadDetail();
+  curTab = t; loadDetail(false, true);
 }
 
 /* 事件流渲染（本地/远端共用——远端走 ssh 观察通道同一条 observe 实现） */
@@ -1336,24 +1352,37 @@ function eventsHtml(evs) {
   }).join("") || "<p>（事件流为空：agent 刚启动，或进程重启过——事件仅存于内存）</p>";
 }
 
-async function loadDetail() {
+async function loadDetail(forceRefresh = false, tabSwitched = false) {
   const id = cur;
   if (!id) return;
   // 只保留手机抽屉布局：单栏 tab，不再有桌面多栏分支
   paneSnap = snapshotPane();
   $("#tabs").innerHTML = (scope !== "local" ? REMOTE_TABS : TABS)
     .map(t => `<button data-t="${t}" onclick="switchTab('${t}')">${t}</button>`).join("");
-  await loadDetailSingle();
+  await loadDetailSingle(null, forceRefresh, tabSwitched);
 }
-async function loadDetailSingle(forceTab) {
+async function loadDetailSingle(forceTab, forceRefresh = false, tabSwitched = false) {
   const id = cur, tab = forceTab || curTab;
+  if (detailAbort) detailAbort.abort();
+  const ac = new AbortController();
+  detailAbort = ac;
+  const sig = {signal: ac.signal};
   paneSnap = snapshotPane();
   [...$("#tabs").children].forEach(b => b.classList.toggle("on", b.dataset.t === curTab));
+  if (scope !== "local" && tabSwitched && tab !== "状态" && tab !== "文件") {
+    $("#pane").innerHTML = `<p class="hint">正在从远端 ${esc(scope)} 读取「${esc(tab)}」…</p>`;
+  }
   try {
     if (tab === "状态") {
       if (scope !== "local") {
-        const s = await api(`/api/remote/agents/${id}?host=${encodeURIComponent(scope)}`);
-        if (id !== cur) return;
+        let s = !forceRefresh ? agentsCache.find(a => a.id === id) : null;
+        if (!s) {
+          $("#pane").innerHTML = `<p class="hint">正在从远端 ${esc(scope)} 刷新状态…</p>`;
+          s = await api(`/api/remote/agents/${id}?host=${encodeURIComponent(scope)}`, sig);
+          if (id !== cur) return;
+          const idx = agentsCache.findIndex(a => a.id === id);
+          if (idx >= 0) agentsCache[idx] = s;
+        }
         $("#d-nm").textContent = s.name; $("#d-id").textContent = `${scope} / ${id}`;
         const roots = s.roots || [];
         const rootsRow = roots.length
@@ -1378,7 +1407,7 @@ async function loadDetailSingle(forceTab) {
       );
         return;
       }
-      const s = await api(`/api/agents/${id}`);
+      const s = await api(`/api/agents/${id}`, sig);
       if (id !== cur) return;
       $("#d-nm").textContent = s.name; $("#d-id").textContent = id;
       const roots = s.roots || [];
@@ -1404,19 +1433,19 @@ async function loadDetailSingle(forceTab) {
     } else if (tab ==="事件") {
       if (scope !== "local") {
         // 远端事件 = ssh 观察通道一次性快照（与本地同一条 agentops.observe）
-        const r = await api(`/api/remote/agents/${id}/events?limit=80&host=${encodeURIComponent(scope)}`);
+        const r = await api(`/api/remote/agents/${id}/events?limit=80&host=${encodeURIComponent(scope)}`, sig);
         if (id !== cur) return;
         setPane(eventsHtml(r.events || []));
         return;
       }
-      const r = await api(`/api/agents/${id}/events?limit=80`);
+      const r = await api(`/api/agents/${id}/events?limit=80`, sig);
       if (id !== cur) return;
       setPane(eventsHtml(r.events || []));
     } else if (tab ==="会话") {
       if (scope !== "local") {
         // 远端会话 = 远端 CLI sessions（事实账 session_end 行——文件通道，不反代）；
         // API 已返回最新在前（与本地同构），无需再倒序
-        const r = await api(`/api/remote/agents/${id}/sessions?limit=30&host=${encodeURIComponent(scope)}`);
+        const r = await api(`/api/remote/agents/${id}/sessions?limit=30&host=${encodeURIComponent(scope)}`, sig);
         if (id !== cur) return;
         const ss = r.sessions || [];
         setPane(ss.map(s => sessRowHtml(s)).join("") || "<p>（还没有完成的呼吸）</p>");
@@ -1425,8 +1454,8 @@ async function loadDetailSingle(forceTab) {
       // 每口呼吸一条：点行展开完整总结（final_summary，markdown 渲染）
       // status 观察失败（agent 停机/无 token）时静默降级：banner 不显示，磁盘会话照常
       const [r, st] = await Promise.all([
-        api(`/api/agents/${id}/sessions?limit=30`),
-        api(`/api/agents/${id}/status`).catch(() => null)]);
+        api(`/api/agents/${id}/sessions?limit=30`, sig),
+        api(`/api/agents/${id}/status`, sig).catch(() => null)]);
       if (id !== cur) return;
       const ss = r.sessions || [];
       const d = (st && st.daemon) || {};
@@ -1437,14 +1466,20 @@ async function loadDetailSingle(forceTab) {
         ss.map(s => sessRowHtml(s)).join("") || (!running ? "<p>（还没有完成的呼吸）</p>" : ""));
     } else if (tab === "管理员" || tab === "同伴") {
       const mb = b => scope !== "local"
-        ? api(`/api/remote/agents/${id}/mailbox?box=${b}&limit=50&host=${encodeURIComponent(scope)}`)
-        : api(`/api/agents/${id}/mailbox?box=${b}&limit=50`);
+        ? api(`/api/remote/agents/${id}/mailbox?box=${b}&limit=50&host=${encodeURIComponent(scope)}`, sig)
+        : api(`/api/agents/${id}/mailbox?box=${b}&limit=50`, sig);
       if (tab === "同伴") {
         const m = await mb("inbox");
         if (id !== cur) return;
         setPane(peerMailHtml(m));
       } else {
-        const [o, m] = await Promise.all([mb("outbox"), mb("inbox")]);
+        let o, m;
+        if (scope !== "local") {
+          const both = await mb("both");   // 单次 SSH 同取 outbox+inbox，避免并发争抢 mux
+          o = both.outbox || {}; m = both.inbox || {};
+        } else {
+          [o, m] = await Promise.all([mb("outbox"), mb("inbox")]);
+        }
         if (id !== cur) return;
         setPane(
 `${adminMailHtml(o, m)}
@@ -1457,7 +1492,7 @@ async function loadDetailSingle(forceTab) {
     } else if (tab ==="Boot") {
       if (scope !== "local") {
         // 远端 Boot = 磁盘文件（workspace/BOOT.md），ssh 透传 CLI boot
-        const r = await api(`/api/remote/agents/${id}/boot?host=${encodeURIComponent(scope)}`);
+        const r = await api(`/api/remote/agents/${id}/boot?host=${encodeURIComponent(scope)}`, sig);
         if (id !== cur) return;
         setPane(
           (r.truncated ? `<p class="hint">（BOOT.md 超过 64000 字符，仅显示前段——完整内容见远端实例目录 workspace/BOOT.md）</p>` : "") +
@@ -1467,7 +1502,7 @@ async function loadDetailSingle(forceTab) {
         );
         return;
       }
-      const r = await api(`/api/agents/${id}/boot`);
+      const r = await api(`/api/agents/${id}/boot`, sig);
       if (id !== cur) return;
       setPane(
         (r.truncated ? `<p class="hint">（BOOT.md 超过 64000 字符，仅显示前段——完整内容见实例目录 workspace/BOOT.md）</p>` : "") +
@@ -1478,11 +1513,14 @@ async function loadDetailSingle(forceTab) {
     } else if (tab ==="文件") {
       await renderFsTab(id);
     } else if (tab ==="日志") {
-      const r = await api(`/api/agents/${id}/logs?limit=300`);
+      const r = await api(`/api/agents/${id}/logs?limit=300`, sig);
       if (id !== cur) return;
       setPane(`<pre>${esc((r.lines || []).join("\n"))}</pre>`);
     }
-  } catch (e) { if (String(e.message) !== "401") setPane(`<p class="err">${esc(e.message)}</p>`); }
+  } catch (e) {
+    if (e && e.name === "AbortError") return;
+    if (String(e.message) !== "401") setPane(`<p class="err">${esc(e.message)}</p>`);
+  }
 }
 
 async function sendMail(id) {
@@ -1491,7 +1529,7 @@ async function sendMail(id) {
     ? `/api/agents/${id}/mail`
     : `/api/remote/agents/${id}/mail?host=${encodeURIComponent(scope)}`;
   try { await api(path, {method: "POST", body: JSON.stringify({text: t})});
-    $("#m-txt").value = ""; mailToBottom = true; loadDetail(); } catch (e) { alert(e.message); }
+    $("#m-txt").value = ""; mailToBottom = true; loadDetail(true); } catch (e) { alert(e.message); }
 }
 
 function chatRowsHtml(rows) {
@@ -1798,7 +1836,7 @@ async function saveEdit() {
     if (r.brains_effective === "next_breath") nb.push("大脑");
     if (r.timezone_effective === "next_breath") nb.push("时区");
     if (nb.length) alert(nb.join("、") + "已保存——下次呼吸生效（不重启）");
-    refresh(); loadDetail();
+    refresh(); loadDetail(true);
   } catch (e) { $("#e-err").textContent = e.message; }
   finally { $("#btn-edit-save").disabled = false; }
 }
