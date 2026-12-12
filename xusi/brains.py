@@ -419,8 +419,10 @@ def write_agent_config(home: Path, mission: str, brains: list[str],
     return p
 
 
-def probe_brain(spec: dict, timeout: float = 30.0) -> dict:
-    """连通性实测：GET /models（模型在册？）+ 最小 chat（max_tokens=512）。
+def probe_brain(spec: dict, timeout: float = 60.0) -> dict:
+    """连通性实测：GET /models（模型在册？）+ 最小 Responses 调用（内核同款
+    wire，max_output_tokens=2048——推理模型 reasoning 吃输出预算，512 实测会被
+    深思考打穿成空回：z.ai/glm-4.5-flash 16s、c150/auto 24.3s，2026-12-12）。
 
     请求不带 temperature（各家都接受缺省；kimi 只允许服务端默认）。
     纯标准库（urllib）——CLI-only 远端机器直跑（「先测再加」固化成命令）。
@@ -428,8 +430,8 @@ def probe_brain(spec: dict, timeout: float = 30.0) -> dict:
     base = str(spec.get("base_url") or "")
     key = str(spec.get("api_key") or "")
     model = str(spec.get("model") or "")
-    rep: dict = {"model": model, "models_listed": False, "chat_status": 0,
-                 "chat_latency": 0.0, "reply": "", "errors": []}
+    rep: dict = {"model": model, "models_listed": False, "probe_status": 0,
+                 "probe_latency": 0.0, "reply": "", "errors": []}
     if not (base and key and model):
         rep["errors"].append("缺 base_url/api_key/model")
         return rep
@@ -440,39 +442,49 @@ def probe_brain(spec: dict, timeout: float = 30.0) -> dict:
             body = json.loads(r.read().decode())
         ids = [m.get("id") for m in body.get("data", []) if isinstance(m, dict)]
         # 只作参考，不算失败：部分厂商的 /models 不枚举别名（如 kimi coding
-        # 端点认 kimi-k3 但列表里没有）——chat 200 才是可用性的硬标准。
+        # 端点认 kimi-k3 但列表里没有）——/responses 200 才是可用性的硬标准。
         rep["models_listed"] = model in ids
         if not rep["models_listed"]:
             shown = ", ".join(ids[:12]) + ("…" if len(ids) > 12 else "")
-            rep["models_note"] = f"/models 未列出（chat 可用即算过）" + \
+            rep["models_note"] = f"/models 未列出（responses 可用即算过）" + \
                 (f"（在册：{shown}）" if shown else "")
     except Exception as e:
-        rep["models_note"] = f"/models 失败（chat 可用即算过）：{e}"
+        rep["models_note"] = f"/models 失败（responses 可用即算过）：{e}"
     payload = json.dumps({
         "model": model,
-        "messages": [{"role": "user", "content": "ping（连通性测试），只回 ok 两个字母"}],
-        "max_tokens": 512,
+        "input": "ping（连通性测试），只回 ok 两个字母",
+        "max_output_tokens": 2048,
     }).encode()
-    req = urllib.request.Request(base.rstrip("/") + "/chat/completions", data=payload,
+    # 内核同款 wire：POST {base_url}/responses（llm.py 协议铁律「Responses，不是
+    # 已弃用的 chat/completions」）——探针必须对齐内核 wire，否则探出来的是
+    # 另一个协议面的答案而非腿的可用性（智谱 /api/v1 票：chat 面 403
+    # model_access_denied、Responses 面 200，2026-12-12 实证）。
+    req = urllib.request.Request(base.rstrip("/") + "/responses", data=payload,
                                  headers={**headers, "Content-Type": "application/json"},
                                  method="POST")
     t0 = time.time()
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             body = json.loads(r.read().decode())
-        rep["chat_status"] = r.status
-        rep["chat_latency"] = round(time.time() - t0, 1)
-        try:
-            rep["reply"] = str(body["choices"][0]["message"]["content"] or "").strip()
-        except (KeyError, IndexError):
-            rep["errors"].append("chat 响应结构异常（没有 choices[0].message.content）")
+        rep["probe_status"] = r.status
+        rep["probe_latency"] = round(time.time() - t0, 1)
+        texts = []
+        for item in body.get("output") or []:
+            for c in (item or {}).get("content") or []:
+                if isinstance(c, dict) and c.get("type") == "output_text" and c.get("text"):
+                    texts.append(str(c["text"]))
+        if texts:
+            rep["reply"] = " ".join(texts).strip()
+        else:
+            rep["errors"].append(
+                "responses 响应结构异常（没有 output[].content[].output_text）")
     except urllib.error.HTTPError as e:
-        rep["chat_status"] = e.code
+        rep["probe_status"] = e.code
         try:
             detail = str(json.loads(e.read().decode()))[:160]
         except Exception:
             detail = ""
-        rep["errors"].append(f"chat HTTP {e.code}" + (f"：{detail}" if detail else ""))
+        rep["errors"].append(f"responses HTTP {e.code}" + (f"：{detail}" if detail else ""))
     except Exception as e:
-        rep["errors"].append(f"chat 失败：{e}")
+        rep["errors"].append(f"responses 失败：{e}")
     return rep
