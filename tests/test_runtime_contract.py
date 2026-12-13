@@ -1,16 +1,18 @@
-"""Runtime 后端契约：systemd/docker/bare/win 必须同形。
+"""Runtime 后端契约：systemd/docker/bare/win/windocker 必须同形。
 
 这些方法被 agentops._rt() 全量调用；任何后端漏一个，manage 生命周期就会
 在运行期 NameError。契约单源在 xusi/runtime_contract.py。
 """
 import pytest
 
-from xusi import barectl, dockerctl, systemdctl, winctl
+from xusi import barectl, dockerctl, systemdctl, winctl, windockerctl
 from xusi.runtime_contract import REQUIRED, missing
 
 
-@pytest.mark.parametrize("module", [systemdctl, dockerctl, barectl, winctl],
-                         ids=["systemd", "docker", "bare", "win"])
+@pytest.mark.parametrize("module", [systemdctl, dockerctl, barectl, winctl,
+                                    windockerctl],
+                         ids=["systemd", "docker", "bare", "win",
+                              "windocker"])
 def test_runtime_contract(module):
     assert missing(module) == [], (
         f"{module.__name__} 缺少 Runtime 协议方法：{missing(module)}"

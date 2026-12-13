@@ -43,9 +43,39 @@ class DockerError(RuntimeError):
     pass
 
 
-def _run(cmd: list[str], timeout: float = 30) -> str:
+def _docker_bin() -> str:
+    """docker CLI 可执行文件：PATH 优先，回部署根固定落点兜底。
+
+    Windows 原生机（服务化安装、无 Docker Desktop）docker 不在 PATH——
+    所有子进程调用经这里解析，找不到时 FileNotFoundError 语义不变
+    （docker_available 的「docker 未安装」提示照常成立）。"""
+    import shutil
+    w = shutil.which("docker")
+    if w:
+        return w
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        from .config import get_config
+        p = get_config().root / "var" / "docker-payload" / "docker" / "docker.exe"
+        if p.is_file():
+            return str(p)
+    except Exception:
+        pass
+    return "docker"
+
+
+# CREATE_NO_WINDOW：管理面在 Windows 上是 pythonw（无窗口），shell 出去的
+# 控制台程序（docker/git）会各自分配新控制台 = 每次操作闪一个黑窗。本机
+# 载体链所有子进程统一带上；POSIX 无此常量（getattr 兜 0，传 0 无副作用）。
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def _run(cmd: list[str], timeout: float = 30) -> str:
+    if cmd and cmd[0] == "docker":
+        cmd = [_docker_bin()] + cmd[1:]
+    try:
+        r = subprocess.run(cmd, capture_output=True,
+                           encoding="utf-8", errors="replace",
+                           timeout=timeout, creationflags=_NO_WINDOW)
     except subprocess.TimeoutExpired as e:
         raise DockerError(f"命令超时：{' '.join(cmd[:3])} …（{e.timeout}s）") from e
     if r.returncode != 0:
@@ -141,7 +171,8 @@ def _prepull_bases(src: Path) -> None:
     for img in dict.fromkeys(bases):
         try:
             subprocess.run(["docker", "pull", img], capture_output=True,
-                           text=True, timeout=180, check=False)
+                           encoding="utf-8", errors="replace", timeout=180, check=False,
+                           creationflags=_NO_WINDOW)
         except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
             pass
 
@@ -258,14 +289,7 @@ def _render_compose(unit: str, source_dir: Path, home: Path,
     # 容器 TZ：读实例 config.toml 的 display_timezone——文件即真相（出生渲染
     # 恒有；patch 时区手术改的也是它，agent 自治手改同样同步），缺失/坏文件
     # 回管理面默认。compose 每次 spawn 都重渲染，所以 patch 后重启即跟上。
-    tz = cfg.display_timezone
-    try:
-        _atz = tomllib.loads((home / "config.toml").read_text(encoding="utf-8")
-                             ).get("display_timezone")
-        if isinstance(_atz, str) and _atz.strip():
-            tz = _atz.strip()
-    except Exception:
-        pass
+    tz = _instance_tz(home, cfg.display_timezone)
     return f"""# 由 xusi 管理面渲染（runtime=docker）——不要手改：spawn 每次都会重渲染，
 # 路径/端口/镜像 tag 恒与注册表一致。镜像 fleet 共享（xuseek:<version>）：
 # 升级 source_version 只换内核副本，镜像不动。排障见 docs/container-runtime.md。
@@ -313,6 +337,21 @@ def _apt_mirror_arg(value: str) -> str:
     if v and "://" not in v:
         v = "https://" + v
     return v
+
+
+def _instance_tz(home: Path, default: str) -> str:
+    """容器 TZ：读实例 config.toml 的 display_timezone——文件即真相（出生渲染
+    恒有；patch 时区手术改的也是它，agent 自治手改同样同步），缺失/坏文件
+    回管理面默认。compose 每次 spawn 都重渲染，所以 patch 后重启即跟上。
+    （dockerctl/windockerctl 两渲染共用的单源。）"""
+    try:
+        v = tomllib.loads((Path(home) / "config.toml").read_text(encoding="utf-8")
+                          ).get("display_timezone")
+        if isinstance(v, str) and v.strip():
+            return v.strip()
+    except Exception:
+        pass
+    return default
 
 
 # ── 协议函数 ─────────────────────────────────────────────────────────────
@@ -363,7 +402,8 @@ def spawn_agent(unit: str, source_dir: str, home: str, *,
     if state != "not-found":
         try:
             subprocess.run(_compose_args(unit) + ["rm", "-f"],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, encoding="utf-8", errors="replace", timeout=30,
+                           check=False, creationflags=_NO_WINDOW)
         except subprocess.TimeoutExpired:
             pass
 
@@ -379,8 +419,10 @@ def spawn_agent(unit: str, source_dir: str, home: str, *,
 
     tag = _image_tag(version)
     has_image = subprocess.run(["docker", "image", "inspect", tag],
-                               capture_output=True, text=True,
-                               timeout=30).returncode == 0
+                               capture_output=True,
+                               encoding="utf-8", errors="replace",
+                               timeout=30,
+                               creationflags=_NO_WINDOW).returncode == 0
     if not has_image:
         # 先预热基础镜像（tx-bj-3 实案）：buildx bake 的冷路径要解析基础镜像的
         # manifest/attestation，且该解析不走 daemon.json 的 registry-mirrors——
@@ -390,7 +432,8 @@ def spawn_agent(unit: str, source_dir: str, home: str, *,
         _prepull_bases(src)
         try:
             subprocess.run(_compose_args(unit) + ["build"], capture_output=True,
-                           text=True, timeout=1800, check=True)
+                           encoding="utf-8", errors="replace", timeout=1800, check=True,
+                           creationflags=_NO_WINDOW)
         except subprocess.TimeoutExpired as e:
             raise DockerError(f"镜像构建超时（30 分钟）：{tag}") from e
         except subprocess.CalledProcessError as e:
@@ -495,7 +538,8 @@ def _daemon_pid(unit: str) -> int | None:
             # 模式不能以 "-" 开头（pgrep 会当选项解析）——用 python.* 前缀锚住
             # daemon 的 cmdline（/usr/local/bin/python3 -m xuseek serve …）
             ["docker", "exec", unit, "pgrep", "-f", "python.*-m xuseek serve"],
-            capture_output=True, text=True, timeout=15)
+            capture_output=True, encoding="utf-8", errors="replace", timeout=15,
+            creationflags=_NO_WINDOW)
     except (subprocess.TimeoutExpired, OSError):
         return None
     if r.returncode != 0:
@@ -540,11 +584,22 @@ def reset_failed(unit: str) -> None:
 
 
 def journal_tail(unit: str, n: int = 200) -> str:
-    """容器最近 n 行日志（json-file，compose 渲染时配了 10m×3 轮转）。"""
+    """容器最近 n 行日志（json-file，compose 渲染时配了 10m×3 轮转）。
+
+    docker logs 把容器 stderr 原样镜像到自己的 stderr（内核 serve 的输出
+    实测走这条）——必须 stderr 并入 stdout 再读，否则拿到空串。"""
     try:
-        return _run(["docker", "logs", "--tail", str(n), "--timestamps", unit],
-                    timeout=15)
-    except DockerError as e:
+        r = subprocess.run([_docker_bin(), "logs", "--tail", str(n),
+                            "--timestamps", unit],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           encoding="utf-8", errors="replace", timeout=15,
+                           check=True, creationflags=_NO_WINDOW)
+        return r.stdout
+    except subprocess.TimeoutExpired:
+        return "（日志读取超时）"
+    except subprocess.CalledProcessError as e:
+        return f"（日志读取失败：exit {e.returncode}）"
+    except OSError as e:
         return f"（日志读取失败：{e}）"
 
 

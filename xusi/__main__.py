@@ -610,8 +610,10 @@ def cmd_doctor(args) -> int:
     print(f"  [INFO] 运行中的 agent：{n_units} 个")
     # 双运行时：docker 是可选路径——缺省运行时是 docker 时才算 FAIL；
     # 否则只报 INFO（含 docker agent 计数与可行动提示），systemd agent 不受影响
-    from . import dockerctl
-    d_ok, d_hint = dockerctl.docker_available()
+    import sys as _sys
+    from . import dockerctl, windockerctl
+    d_ok, d_hint = (windockerctl if _sys.platform == "win32" else dockerctl
+                    ).docker_available()
     n_doc = len([a for a in registry.list_agents() if a.get("runtime") == "docker"])
     if cfg.default_runtime == "docker":
         check("Docker 运行时可用（daemon + compose 插件）", d_ok,

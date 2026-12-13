@@ -94,7 +94,19 @@ class XusiConfig:
                                  # uid:gid（容器内大脑与管理面同用户，能力与 systemd
                                  # 模式对齐，/data 落盘属主一致）。显式设 "0:0" =
                                  # 容器内 root（大脑近似宿主 root——对应隔离讨论的
-                                 # root 档，谨慎使用）。
+                                 # root 档，谨慎使用）。（仅 Linux 载体；Windows 容器
+                                 # 用户与宿主不同域，无 uid 可钉。）
+    win_base_image: str = "python:3.13-windowsservercore-ltsc2025"  # Windows 容器
+                                 # 载体的基底镜像（windockerctl 渲染 Dockerfile 的
+                                 # FROM；官方 python 镜像 3.12/3.13/3.14 有 ltsc2025
+                                 # tag，3.11 没有。基底版本 ≠ 宿主版本时 daemon 强制
+                                 # Hyper-V 隔离——本机宿主 26300 vs 镜像 26100 即如此）
+    win_docker_ports: str = ""     # Windows 容器的 NAT 端口发布段（可选，缺省不发布）。
+                                 # 例 "127.0.0.1:12700-12799:12700-12799"。注意：内核
+                                 # 收信口绑定随 peers.json 自条目地址（环回地址 = 绑
+                                 # 容器内环回，NAT 不可达）——发布段只对绑通配的大脑
+                                 # 生效；outbox 投信不经端口、不受影响（详见
+                                 # windockerctl 模块 docstring 的语义缺口说明）。
 
     # —— 派生路径 ——
     @property

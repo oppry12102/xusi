@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -112,3 +113,42 @@ def tail(home: Path, type: str | None = None, limit: int | None = None) -> list[
     finally:
         conn.close()
     return [_row(r, t, b) for r, t, b in rows]
+
+
+def session_stall(home: Path, threshold_s: float) -> tuple[bool, str]:
+    """会话是否停滞（win_supervisor._stalled 的账本同款判据，管理面侧收口）：
+    末条 session_start 晚于 session_end/crash = 会话中；本会话最新的
+    llm_subcall 作活动量——停滞超阈 = stalled。睡眠/驻留（无会话）不判；
+    账本读不出/时刻坏不判（可盲不可乱）。threshold_s ≤ 0 = 关。
+
+    用途：docker 载体的停滞看门狗（容器 restart 只管进程死，不管活着不动；
+    win/systemd 载体各有 supervisor/stall-timer，不经这里）。"""
+    if threshold_s <= 0:
+        return False, ""
+    try:
+        conn = _conn(home)
+        try:
+            def _last(t: str):
+                r = conn.execute(
+                    "SELECT n, at FROM facts WHERE type=? ORDER BY n DESC LIMIT 1",
+                    (t,)).fetchone()
+                return (int(r[0]), str(r[1] or "")) if r else (0, "")
+            s_n, s_at = _last("session_start")
+            e_n, _ = _last("session_end")
+            c_n, _ = _last("session_crash")
+            act = conn.execute(
+                "SELECT at FROM facts WHERE type='llm_subcall' AND n>? "
+                "ORDER BY n DESC LIMIT 1", (s_n,)).fetchone()
+        finally:
+            conn.close()
+        if s_n == 0 or s_n <= max(e_n, c_n):
+            return False, ""      # 无会话/睡眠驻留：不判
+        base_at = str(act[0]) if act else s_at
+        t0 = datetime.fromisoformat(base_at.replace("Z", "+00:00"))
+        age = time.time() - t0.timestamp()
+        if age <= threshold_s:
+            return False, ""
+        return True, (f"会话活动停滞 {age:.0f}s > {threshold_s:.0f}s"
+                      "（活动源=账本 llm_subcall）")
+    except Exception:
+        return False, ""          # 坏账不判

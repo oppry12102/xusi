@@ -38,6 +38,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import sys
 import time
 import tomllib
 import zlib
@@ -51,7 +52,7 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from . import (barectl, brains, dockerctl, factsdb, localshare, registry,
-               systemdctl, versions, winctl)
+               systemdctl, versions, winctl, windockerctl)
 from .config import get_config
 
 
@@ -137,10 +138,12 @@ def _unit(agent: dict) -> str:
 
 def _rt(agent: dict):
     """按注册表 runtime 分派运行时模块（Runtime 协议：systemdctl/dockerctl/
-    barectl 函数形状对齐）。旧记录无该字段 → systemd（零迁移，行为与从前一致）。"""
+    barectl 函数形状对齐）。旧记录无该字段 → systemd（零迁移，行为与从前一致）。
+    runtime="docker" 按平台分派：Windows 原生机（本机）走 windockerctl
+    （compose + NAT + psutil exec），POSIX 走 dockerctl（host 网络）。"""
     rt = agent.get("runtime")
     if rt == "docker":
-        return dockerctl
+        return windockerctl if sys.platform == "win32" else dockerctl
     if rt == "bare":
         return barectl
     if rt == "win":
@@ -174,7 +177,7 @@ def _spawn_unit(agent: dict) -> None:
     cfg = get_config()
     src = _source_for(agent)
     rt = _rt(agent)
-    if rt is dockerctl:
+    if rt is dockerctl or rt is windockerctl:
         # 本地共享（仅容器形态）：共享目录与挂载点就位 + playbook 指南缺则种。
         # 返回的只有需要人看的行（种了 / 没挂及原因）——照旧时静默。
         for ln in localshare.ensure(_home(agent)):
@@ -526,7 +529,8 @@ def create_agent(name: str, mission: str, brain_list: list[str], *,
             f"身体为纯守护；管理面不再往 workspace/ 写文件）。"
             f"请向版本仓库投放新版本包（versions/，见 docs/versions.md）")
     if runtime == "docker":
-        ok, hint = dockerctl.docker_available()
+        dmod = windockerctl if sys.platform == "win32" else dockerctl
+        ok, hint = dmod.docker_available()
         if not ok:
             raise AgentError(f"docker 不可用：{hint}")
     # roots：不给 = 缺省根（etc/xusi.toml [[default_roots]]）——网页表单预填、
@@ -649,13 +653,15 @@ def _git_baseline(src: Path, ver: str) -> None:
     try:
         env = {**os.environ, "GIT_AUTHOR_NAME": "xusi", "GIT_AUTHOR_EMAIL": "xusi@local",
                "GIT_COMMITTER_NAME": "xusi", "GIT_COMMITTER_EMAIL": "xusi@local"}
+        # creationflags：pythonw（无窗口管理面）shell 出 git 会闪控制台黑窗
         subprocess.run(["git", "-C", str(src), "init", "-q"], check=True,
-                       timeout=30, env=env)
+                       timeout=30, env=env, creationflags=dockerctl._NO_WINDOW)
         subprocess.run(["git", "-C", str(src), "add", "-A"], check=True,
-                       timeout=180, env=env)
+                       timeout=180, env=env, creationflags=dockerctl._NO_WINDOW)
         subprocess.run(["git", "-C", str(src), "commit", "-q", "-m",
                         f"baseline {ver}（xusi 创建时的内核副本）"],
-                       check=True, timeout=180, env=env)
+                       check=True, timeout=180, env=env,
+                       creationflags=dockerctl._NO_WINDOW)
     except Exception as e:
         print(f"[xusi] 实例内核 git 基线失败（不阻塞创建）：{type(e).__name__}: {e}",
               file=sys.stderr)
@@ -688,7 +694,8 @@ def _wait_ready(agent: dict, timeout: float | None = None, *, rt=None) -> None:
     if rt is None:
         rt = _rt(agent)
     if timeout is None:
-        timeout = _WAIT_DOCKER if rt is dockerctl else _WAIT_SYSTEMD
+        timeout = (_WAIT_DOCKER if rt in (dockerctl, windockerctl)
+                   else _WAIT_SYSTEMD)
     unit = get_config().unit_name(agent["id"])
     marker = _home(agent) / "data" / "serve_ready.json"
     # 存量兼容（过渡）：2.10.0–2.10.8 写 serve_ready.json，<2.10.0 写 stall_floor.json。
@@ -738,9 +745,9 @@ def _rollback_create(agent: dict) -> None:
             systemdctl.stall_timer_remove(unit)
         except Exception:
             pass
-    if rt is dockerctl:
+    if rt in (dockerctl, windockerctl):
         try:
-            dockerctl.cleanup(unit)
+            rt.cleanup(unit)
         except Exception:
             pass
     home = _home(agent)
@@ -1015,9 +1022,9 @@ def delete(agent_id: str) -> dict:
         dest = get_config().trash_dir_for(agent.get("runtime")) / \
             f"{agent_id}-{uuid.uuid4().hex[:6]}"
         shutil.move(str(home), str(dest))
-    if rt is dockerctl:
+    if rt in (dockerctl, windockerctl):
         try:
-            dockerctl.cleanup(unit)   # 渲染目录清掉（镜像保留，prune 交管理员）
+            rt.cleanup(unit)   # 渲染目录清掉（镜像保留，prune 交管理员）
         except Exception:
             pass
     registry.remove_agent(agent_id)
@@ -1082,7 +1089,8 @@ def patch_agent(agent_id: str, changes: dict, *, apply_restart: bool = False) ->
                     "切换运行时须先停止 agent：停止 → 改参切运行时 → 启动"
                     f"（当前状态：{state} / {agent.get('desired_state')}）")
             if rt_new == "docker":
-                ok, hint = dockerctl.docker_available()
+                dmod = windockerctl if sys.platform == "win32" else dockerctl
+                ok, hint = dmod.docker_available()
                 if not ok:
                     raise AgentError(f"docker 不可用：{hint}")
                 # 源码根判据 = xuseek/__init__.py（无入口脚本/执行位依赖）。
@@ -1120,9 +1128,10 @@ def patch_agent(agent_id: str, changes: dict, *, apply_restart: bool = False) ->
             rt.stop(unit)
         except (systemdctl.SystemdError, dockerctl.DockerError, barectl.BareError, winctl.WinError):
             pass
-        if rt is dockerctl or runtime_new == "docker":
+        if rt in (dockerctl, windockerctl) or runtime_new == "docker":
             try:
-                dockerctl.cleanup(unit)
+                (windockerctl if sys.platform == "win32" else dockerctl
+                 ).cleanup(unit)
             except Exception:
                 pass
 
@@ -1562,6 +1571,18 @@ def reconcile() -> list[dict]:
                     # 单纯比对期望态发现不了）。SIGCONT 幂等，恢复呼吸。
                     rt.kill_signal(unit, "SIGCONT")
                     action = "sigcont-rescue"
+                elif rt in (dockerctl, windockerctl):
+                    # 停滞看门狗（docker 载体专属收口）：容器 restart 只管进程
+                    # 死、不管活着不动——win/systemd 载体各有 supervisor 内联
+                    # 看门狗 / stall timer，不经这里（避免双杀）。判据与
+                    # win_supervisor._stalled 同款（factsdb.session_stall）；
+                    # 阈值复用 win_stall_s（同一台原生机一个口径；0=关）。
+                    stalled, why = factsdb.session_stall(
+                        _home(agent), get_config().win_stall_s)
+                    if stalled:
+                        rt.restart(unit)
+                        action = "stall-bounce"
+                        print(f"[reconcile] {agent['id']}: {why}——容器重拉")
             elif desired == "paused":
                 if state != "active":
                     _spawn_unit(agent)

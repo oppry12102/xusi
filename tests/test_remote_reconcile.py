@@ -3,6 +3,8 @@ import json
 import subprocess
 from types import SimpleNamespace
 
+import sys
+
 import pytest
 
 from xusi import agentops, remote
@@ -93,6 +95,7 @@ def test_existing_reconcile_state_machine_is_reused(monkeypatch):
     assert ("signal", "paused", "SIGSTOP") in rts["paused"].calls
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX 专有（os.geteuid/systemd 安装语义）——Windows 基线剔除")
 def test_install_reconcile_unit_is_absolute_oneshot_and_idempotent(tmp_path, monkeypatch):
     root = tmp_path / "remote-root"
     monkeypatch.setattr(cli, "ROOT", root)
@@ -211,6 +214,7 @@ def test_adopt_keeps_upgrade_before_stop_serve(monkeypatch):
     assert events == ["upgrade", "stop-serve"]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX 专有（os.geteuid/systemd 安装语义）——Windows 基线剔除")
 def test_remote_reconcile_uses_long_timeout(monkeypatch):
     h = {"name": "h"}
     seen = {}

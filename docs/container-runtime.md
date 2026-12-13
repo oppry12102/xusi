@@ -11,6 +11,55 @@
 > 切换 = **停止 → 改参 → 启动**。本文是容器模式的运维手册（内核侧的镜像设计
 > 见 xuseek-v2 的 `DOCKER.md` / `docs/container.md`）。
 
+> **2026-12-13 Windows 原生机**：runtime="docker" 在 Windows 上分派
+> `windockerctl.py`（compose + NAT + psutil exec），同 Runtime 协议、同界面。
+> 差异速览（详见模块 docstring）：
+> - 镜像 `xuseek-win:<version>` = `python:3.13-windowsservercore-ltsc2025`
+>   （cfg.win_base_image 可改；官方 python 3.12/3.13/3.14 有 ltsc2025 tag，
+>   3.11 没有）+ pip 烘 `uv psutil tzdata`。Dockerfile 由管理面渲染在
+>   `instances/.compose/<unit>/`（实例源码目录里的 Dockerfile 是 Debian 的，
+>   Windows daemon 构不了）。基底版本 ≠ 宿主版本 → daemon 强制 Hyper-V 隔离。
+> - **tzdata 必烘**：Windows 容器无 IANA 时区库，缺了内核解析
+>   display_timezone 时会话预检崩溃循环。
+> - **根证书库必刷**：镜像根库是旧快照，缺新根时 python 验签报
+>   「self-signed certificate in chain」（宿主同证书正常）。构建上下文带
+>   宿主快照 `var/docker-payload/roots.sst`（`certutil -generateSSTFromWU`
+>   生成）→ COPY + addstore。不要在构建期跑 generateSSTFromWU——docker 29
+>   的 RUN 用 powershell 包装（ErrorActionPreference=Stop），certutil 的
+>   stderr 即判死。快照过期刷新后 `docker rmi xuseek-win:<版本>` 触发重建。
+> - 网络：无 host 模式——NAT 发布段 `cfg.win_docker_ports`（缺省不发布）。
+>   语义缺口：内核收信口绑定随 peers.json 自条目地址（环回地址 = 绑容器内
+>   环回，NAT 不可达）——发布段只对绑通配的大脑生效；outbox 投信走 bind
+>   mount 不经端口，不受影响。彻底解法（绑定提示与对外地址拆开）是上游
+>   变更请求，另案。
+> - 进程控制（挂起/判冻）：容器里没有 pgrep/kill//proc——exec python +
+>   psutil。查找 daemon pid 会匹配到 exec 自身（cmdline 含 -c 源码文本），
+>   必须排除 os.getpid()。
+> - **shell 必烘**：Windows 容器没有 /bin/sh——内核 run_shell 契约要求部署
+>   提供 POSIX shell。镜像 COPY MinGit busybox 变体（`var/docker-payload/
+>   mingit-busybox.zip`，华为云镜像直连下载；busybox 的 ash 是 POSIX 兼容
+>   且 sed/grep/find 内建分发不占 PATH）并渲染 `XUSEEK_SHELL=C:\tools\mingit\
+>   ucrt64\bin\ash.exe`。缺 zip 时镜像照建、run_shell 响亮报错（不静默）。
+>   2026-12-13 agent-383e 大脑回证实测 `uname -s` = MINGW(BusyBox/Win32)。
+>   带 MinGit 是故意的：实例内核副本出生时有 git 基线（`git diff`/`checkout`
+>   回滚锚），没有 git 二进制它就是死锚——大脑敲全路径
+>   `C:/tools/mingit/cmd/git.exe`（PATH 不注入：Dockerfile ENV 的 %PATH% 不
+>   展开（实测），基底镜像 Config.Env 又无可读 PATH,硬编码 PATH = 耦合基底
+>   内部结构；ash 内建 applet 已覆盖常用 POSIX 工具）。
+> - **停滞看门狗（docker 载体专属）**：容器 restart 只管进程死、不管活着
+>   不动——管理面 reconcile 用 `factsdb.session_stall`（win_supervisor._stalled
+>   同款判据：会话中 + llm_subcall 停滞超阈）判定后 `stall-bounce`（干净停
+>   →重拉）。阈值复用 `win_stall_s`（0=关）；win/systemd 载体不经此路
+>   （各有 supervisor 内联看门狗 / stall timer，避免双杀）。
+> - 停止：先落 `data/stop.request`（内核干净停机通道，bind mount 直通）等
+>   进程退出，再 compose down——down 的硬停只是超预算兜底。
+> - bind mount 属主：容器写的文件宿主属主是 `NT VIRTUAL MACHINE\<vmid>`
+>   虚拟 SID（hyperv 隔离）——可写性靠宿主目录继承 ACE（Authenticated
+>   Users=M）。实例目录必须留在继承宽松的盘，不能收紧到仅管理面用户。
+> - docker CLI 定位：PATH 优先，回部署根 `var/docker-payload/docker/`；
+>   daemon 服务须 `-G <管理面用户>` 启动（命名管道授权），git-bash 调 docker
+>   传 `/c`、盘符路径参数要 `MSYS_NO_PATHCONV=1`。
+
 ## 前置
 
    新建另过创建地板 ≥ v2.10.20（`serve` 首启物化；出生供给经

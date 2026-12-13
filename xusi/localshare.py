@@ -17,9 +17,14 @@
 """
 import os
 import re
+import sys
 from pathlib import Path
 
-CONTAINER_MOUNT = "/data/share"             # 容器内：与世界根 /data/workspace 并排（HOME=/data）
+# 容器内挂载点随平台：Linux 载体 = /data/share（HOME=/data）；Windows 原生
+# 容器只能挂 Windows 路径（C:\data = 实例根挂载点，HOME/USERPROFILE 同钉）。
+CONTAINER_MOUNT = ("C:\\data\\share" if sys.platform == "win32"
+                   else "/data/share")
+WORLD_ROOT = ("C:\\data" if sys.platform == "win32" else "/data")
 MOUNT_REL = Path("share")                   # 实例侧的挂载点（宿主视角是空目录）
 GUIDE_NAME = "本地共享.md"
 
@@ -38,7 +43,7 @@ _GUIDE_TAIL = """## 它的性质（事实，不是规矩）
 GUIDE = """# 本地共享（""" + CONTAINER_MOUNT + """）
 
 `""" + CONTAINER_MOUNT + """` 不是你的私人世界：它是**这台服务器、同一个用户名下所有容器
-智能体共用的目录**，和你的世界根 `/data/workspace` 并排、在它外面（宿主上的原位置是
+智能体共用的目录**，和你的世界根 `""" + WORLD_ROOT + """/workspace` 并排、在它外面（宿主上的原位置是
 管理面目录下的 `share/`，你的容器启动时把它挂进来）。
 同机同伴之间传大文件走这里——写一次，对方直接读，不用邮件、不用拷贝。
 
@@ -94,7 +99,11 @@ def mountable(home: Path, share_dir: Path) -> bool:
 
 
 _MOUNT_LINE = re.compile(          # compose 里那一行卷：      - "<宿主共享目录>:/data/share"
-    r'^\s*- "((?:[^"\\]|\\.)+):' + re.escape(CONTAINER_MOUNT) + r'"\s*$', re.M)
+    r'^\s*- "((?:[^"\\]|\\.)+):'
+    # Windows 路径的反斜杠在 compose 文件里是 json 转义（双写 \\）——模式里
+    # 每段「匹配一个反斜杠的 \\」要翻倍成「匹配两个」。Linux 路径无此字符，替换是 no-op。
+    + re.escape(CONTAINER_MOUNT).replace("\\", "\\\\")
+    + r'"\s*$', re.M)
 
 
 def mounted_dir(agent_id: str) -> Path | None:

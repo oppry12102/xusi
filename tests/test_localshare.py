@@ -8,6 +8,7 @@
 """
 import os
 import stat
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,7 +16,7 @@ import pytest
 
 from xusi import dockerctl, localshare
 
-MOUNT = "/data/share"   # 容器内真实路径（与 CONTAINER_MOUNT 同值——指南里写的就是它；与世界根并排）
+MOUNT = localshare.CONTAINER_MOUNT   # 容器内真实路径（随平台：Linux=/data/share，Windows=C:\data\share）
 
 
 @pytest.fixture
@@ -74,6 +75,7 @@ def test_private_nonempty_share_is_left_alone(tmp_path, cfg):
     assert mine.read_text(encoding="utf-8") == "x"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="symlink 需管理员/开发者模式特权（WinError 1314）")
 def test_symlink_at_mountpoint_is_not_touched(tmp_path, cfg):
     home = _home(tmp_path)
     cfg.share_dir.mkdir(parents=True)
@@ -83,6 +85,7 @@ def test_symlink_at_mountpoint_is_not_touched(tmp_path, cfg):
     assert not (home / "workspace/playbook" / localshare.GUIDE_NAME).exists()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX 专有（os.geteuid/systemd 安装语义）——Windows 基线剔除")
 def test_unwritable_share_dir_warns_but_does_not_raise(tmp_path, cfg, monkeypatch):
     if os.geteuid() == 0:
         pytest.skip("root 不受目录权限约束")
@@ -101,6 +104,7 @@ def _compose(home: Path) -> str:
     return dockerctl._render_compose("xusi-a-test", Path("/src"), home, "v0.0.0")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Linux 载体（dockerctl）渲染语义：win 载体的对应行为由 windockerctl 实车覆盖（2026-12-13 agent-383e）")
 def test_compose_renders_share_volume_only_when_mountable(tmp_path, cfg):
     home = _home(tmp_path)
     line = f'      - "{cfg.share_dir}:{localshare.CONTAINER_MOUNT}"'

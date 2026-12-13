@@ -58,3 +58,14 @@ services/stocksim/data/*.log
 
 # 评审文档（未跟踪）——别让它挡住 git pull
 docs/kernel-v2.10.33-review-fixes.md
+
+# 容器引擎与试车产物（二进制/快照/日志，机器本地，永不入库）
+var/docker-data/
+var/docker-payload/
+var/*.log
+var/*.txt
+var/*.ps1
+var/*.sh
+var/test-win/
+var/*.json
+var/*.html
