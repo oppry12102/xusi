@@ -27,6 +27,7 @@ import os
 import secrets
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from . import __version__, barectl, manager, winctl
@@ -193,14 +194,32 @@ def _install_windows_task(py: str) -> None:
     ps1 = ROOT / "win-serve.ps1"
     python_exe = str(Path(py).resolve())
     log_path = ROOT / "win-serve.log"
-    ps1.write_text(
-        "# 由 `xusi install` 生成——任务计划 xusi 的动作体（改根目录请重跑 install）\n"
-        f"Set-Location -LiteralPath '{ROOT}'\n"
-        f"& '{python_exe}' -m xusi serve *>&1 | "
-        f"Tee-Object -FilePath '{log_path}' -Append\n",
+    # 动作体 = pythonw（venv 的 GUI 子系统解释器；venv 重定向器真身同为
+    # pythonw）——整条链无控制台，任务计划不再开任何窗口（原先 powershell
+    # + -WindowStyle Hidden 在 Windows Terminal 为默认终端时藏不住窗口）。
+    # 日志由 cmd_serve 进程内自写 win-serve.log。旧动作体 ps1 退役删除。
+    pyw = Path(py).with_name("pythonw.exe")
+    if not pyw.is_file():
+        pyw = Path(py)          # 极老 venv 无 pythonw：退回控制台解释器
+    # schtasks 不支持工作目录（默认 System32）——`-m xusi` 会找不到包。
+    # 改跑绝对路径的 win-serve.pyw 启动脚本：脚本所在目录自动进 sys.path，
+    # 且脚本内显式 chdir 到 ROOT（日志/相对路径落点稳定）。
+    pyw_launcher = ROOT / "win-serve.pyw"
+    pyw_launcher.write_text(
+        "# 由 `xusi install` 生成——任务计划 xusi 的动作体（pythonw 无窗口）\n"
+        "import os\n"
+        "import sys\n"
+        "ROOT = os.path.dirname(os.path.abspath(__file__))\n"
+        "os.chdir(ROOT)\n"
+        "sys.path.insert(0, ROOT)\n"
+        "sys.argv = [\"xusi\", \"serve\"]\n"
+        "from xusi.__main__ import main\n"
+        "raise SystemExit(main())\n",
         encoding="utf-8")
-    tr = (f"powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass "
-          f"-File \"{ps1}\"")
+    tr = f'"{pyw}" "{pyw_launcher}"'
+    legacy_ps1 = ROOT / "win-serve.ps1"
+    if legacy_ps1.exists():
+        legacy_ps1.unlink()
     # schtasks 输出 = 系统 ANSI 代码页（zh-CN = GBK）——PYTHONUTF8 下 text=True
     # 按 UTF-8 解码会炸读线程；显式 mbcs + replace。
     def _schtasks(*args: str, elevate: bool = False) -> tuple[int, str]:
@@ -214,16 +233,23 @@ def _install_windows_task(py: str) -> None:
         # 临时文件带回（Start-Process 本身不回传子进程 exit code）。
         script = ROOT / "win-elevate-schtasks.ps1"
         rc_file = ROOT / "win-schtasks-rc.txt"
-        argline = subprocess.list2cmdline(["schtasks", *args])
+        # /TR 值用 PowerShell 单引号包裹（内层双引号原样通过；
+        # cmd/list2cmdline 的 \\" 转义过不了 cmd 二次解析——实测），
+        # Start-Process -Verb RunAs -Wait 提权执行（本机 UAC 静默提权
+        # =无弹窗；他机弹一次 UAC）；退出码经临时文件带回（Start-Process
+        # 本身不回传子进程 exit code）。
+        argline = " ".join(
+            a if (" " not in a and '"' not in a)
+            else "'" + a.replace("'", "''") + "'" for a in args)
         script.write_text(
-            "cmd /c " + argline + "\n"
+            "schtasks " + argline + "\n"
             "$LASTEXITCODE | Set-Content -Path '" + str(rc_file) +
             "' -Encoding utf8\n",
             encoding="utf-8-sig")   # BOM：Windows PowerShell 5.1 才按 UTF-8 读
         subprocess.run(
             ["powershell", "-NoProfile", "-Command",
              "Start-Process powershell -Verb RunAs -Wait -ArgumentList "
-             "'-NoProfile -ExecutionPolicy Bypass -File "" + str(script) + ""'"],
+             "'-NoProfile -ExecutionPolicy Bypass -File \"" + str(script) + "\"'"],
             capture_output=True, text=True, encoding="mbcs", errors="replace")
         script.unlink(missing_ok=True)
         try:
@@ -239,7 +265,7 @@ def _install_windows_task(py: str) -> None:
         rc, out = _schtasks("/Create", "/F", "/TN", "xusi",
                             "/SC", "ONLOGON", "/TR", tr, elevate=True)
     if rc == 0:
-        print(f"==> 已注册任务计划 xusi（登录自启 serve；动作体 {ps1}）")
+        print(f"==> 已注册任务计划 xusi（登录自启 serve；动作体 {pyw_launcher.name}，无窗口）")
         rrc, _ = _schtasks("/Run", "/TN", "xusi")
         if rrc != 0:
             rrc, _ = _schtasks("/Run", "/TN", "xusi", elevate=True)
@@ -307,8 +333,23 @@ def cmd_serve(args) -> int:
     cfg = get_config()
     host = args.host or cfg.host
     port = int(args.port or cfg.port)
-    print(f"墟司 v{__version__} 管理面 → http://{host}:{port}  （WebUI: / ）")
+    # 无窗口形态（任务计划直起 pythonw——GUI 子系统，整条链永不开控制台）：
+    # stdout/stderr 是 None，print 与 uvicorn 日志全部静默。接住它们落到
+    # win-serve.log（句柄挂模块级防 GC 关闭；uvicorn 的 logging 在 run 时
+    # 才建 handler，此处先行替换即被拾取）。
+    global _serve_log_file
+    if sys.stdout is None or sys.stderr is None:
+        logf = (ROOT / "win-serve.log").open("a", buffering=1, encoding="utf-8",
+                                             errors="replace")
+        _serve_log_file = logf
+        sys.stdout = logf
+        sys.stderr = logf
+    print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} 墟司 v{__version__} "
+          f"管理面 → http://{host}:{port}  （WebUI: / ）")
     uvicorn.run("xusi.api:app", host=host, port=port, log_level=args.log_level)
+
+
+_serve_log_file = None
 
 
 # ── init（写 / 轮换 admin token）───────────────────────────────────────
