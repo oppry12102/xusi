@@ -39,11 +39,15 @@ DEPS = ["fastapi>=0.110", "uvicorn[standard]>=0.27", "httpx[socks]>=0.27",
 def _ensure_venv() -> Path:
     """管理面自己的 .venv（与 xuseek 源码的 .venv 互不依赖）。"""
     venv = ROOT / ".venv"
-    py = venv / "bin" / "python"
+    # venv 布局分平台：POSIX = bin/python；Windows = Scripts/python.exe
+    # （全原生 Windows 部署在 Windows 上直接 install——布局判错会对
+    # 正在运行中的解释器重建 venv，Windows 上 = 自锁 Permission denied）
+    py = (venv / "Scripts" / "python.exe") if os.name == "nt" else (venv / "bin" / "python")
     if not py.exists():
         print(f"==> 创建虚拟环境 {venv}")
         subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
-        subprocess.run([str(venv / "bin" / "pip"), "install", "--quiet",
+        subprocess.run([str(py.with_name("pip.exe" if os.name == "nt" else "pip")),
+                        "install", "--quiet",
                         "--disable-pip-version-check", *DEPS], check=True)
     # 依赖指纹 top-up（2026-09-22 实案：DEPS 加 python-multipart 后老机器 venv
     # 永远补不上——远端 serve 一起动就崩 RuntimeError）：DEPS 变了才补装一次。
@@ -54,7 +58,8 @@ def _ensure_venv() -> Path:
     have = marker.read_text(encoding="utf-8").strip() if marker.exists() else ""
     if have != want:
         try:
-            subprocess.run([str(venv / "bin" / "pip"), "install", "--quiet",
+            subprocess.run([str(py.with_name("pip.exe" if os.name == "nt" else "pip")),
+                            "install", "--quiet",
                             "--disable-pip-version-check", *DEPS], check=True)
             marker.write_text(want, encoding="utf-8")
         except (subprocess.CalledProcessError, OSError) as e:
@@ -63,7 +68,9 @@ def _ensure_venv() -> Path:
     # 依赖只装在 venv 里：若本进程不在 venv（系统 python 直接 `python -m xusi install`），
     # 重建 venv 后重进 venv 再执行——后续 cmd_install 会 import httpx 等第三方库。
     # 注意 venv 的 python 是指向系统 python 的符号链接，不能用 resolve() 比对。
-    if Path(sys.prefix) != venv.resolve():
+    _in_venv = (Path(sys.prefix) == venv.resolve() if os.name != "nt"
+                else str(Path(sys.prefix)).lower() == str(venv.resolve()).lower())
+    if not _in_venv:
         os.execv(str(py), [str(py), "-m", "xusi", *sys.argv[1:]])
     return py
 
@@ -194,16 +201,55 @@ def _install_windows_task(py: str) -> None:
         encoding="utf-8")
     tr = (f"powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass "
           f"-File \"{ps1}\"")
-    r = subprocess.run(["schtasks", "/Create", "/F", "/TN", "xusi",
-                        "/SC", "ONLOGON", "/TR", tr],
-                       capture_output=True, text=True)
-    if r.returncode == 0:
+    # schtasks 输出 = 系统 ANSI 代码页（zh-CN = GBK）——PYTHONUTF8 下 text=True
+    # 按 UTF-8 解码会炸读线程；显式 mbcs + replace。
+    def _schtasks(*args: str, elevate: bool = False) -> tuple[int, str]:
+        if not elevate:
+            r = subprocess.run(["schtasks", *args], capture_output=True,
+                               text=True, encoding="mbcs", errors="replace")
+            return r.returncode, (r.stderr or r.stdout or "")
+        # 非提权上下文建 ONLOGON 任务会被拒——生成 ps1 脚本文件（引号在
+        # 文件里，不经命令行转义两层），Start-Process -Verb RunAs -Wait
+        # 提权执行（本机 UAC 静默提权=无弹窗；他机弹一次 UAC）；退出码经
+        # 临时文件带回（Start-Process 本身不回传子进程 exit code）。
+        script = ROOT / "win-elevate-schtasks.ps1"
+        rc_file = ROOT / "win-schtasks-rc.txt"
+        argline = subprocess.list2cmdline(["schtasks", *args])
+        script.write_text(
+            "cmd /c " + argline + "\n"
+            "$LASTEXITCODE | Set-Content -Path '" + str(rc_file) +
+            "' -Encoding utf8\n",
+            encoding="utf-8-sig")   # BOM：Windows PowerShell 5.1 才按 UTF-8 读
+        subprocess.run(
+            ["powershell", "-NoProfile", "-Command",
+             "Start-Process powershell -Verb RunAs -Wait -ArgumentList "
+             "'-NoProfile -ExecutionPolicy Bypass -File "" + str(script) + ""'"],
+            capture_output=True, text=True, encoding="mbcs", errors="replace")
+        script.unlink(missing_ok=True)
+        try:
+            rc = int(rc_file.read_text(encoding="utf-8-sig").strip() or "1")
+            rc_file.unlink(missing_ok=True)
+        except (OSError, ValueError):
+            rc = 1
+        return rc, ""
+
+    rc, out = _schtasks("/Create", "/F", "/TN", "xusi",
+                        "/SC", "ONLOGON", "/TR", tr)
+    if rc != 0 and "拒绝访问" in out or rc != 0 and "Access is denied" in out:
+        rc, out = _schtasks("/Create", "/F", "/TN", "xusi",
+                            "/SC", "ONLOGON", "/TR", tr, elevate=True)
+    if rc == 0:
         print(f"==> 已注册任务计划 xusi（登录自启 serve；动作体 {ps1}）")
-        subprocess.run(["schtasks", "/Run", "/TN", "xusi"], capture_output=True)
-        print(f"==> 已启动 xusi 服务任务（web 默认 http://127.0.0.1:{cfg.port}/）")
+        rrc, _ = _schtasks("/Run", "/TN", "xusi")
+        if rrc != 0:
+            rrc, _ = _schtasks("/Run", "/TN", "xusi", elevate=True)
+        print("==> 已启动 xusi 服务任务（web 默认 http://127.0.0.1:"
+              f"{cfg.port}/）" if rrc == 0 else
+              "==> 任务已注册；本次未立即启动（下次登录自启，或手工 "
+              f"`schtasks /Run /TN xusi`）——web 端口 {cfg.port}")
     else:
-        err = (r.stderr or r.stdout or "").strip().splitlines()
-        print(f"警告：任务计划注册失败（{(err[-1] if err else r.returncode)}）"
+        err = (out or "").strip().splitlines()
+        print(f"警告：任务计划注册失败（{(err[-1] if err else rc)}）"
               "——可手工执行：\n"
               f'  schtasks /Create /F /TN xusi /SC ONLOGON /TR "{tr}"\n'
               "（或先不装自启，手工 `python -m xusi serve` 也可用）")
