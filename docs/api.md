@@ -110,10 +110,10 @@ curl -X POST http://SERVER:8601/api/agents \
   末尾（`[amem]` 等内核可选段或未来新段）。落盘前整体 tomllib 校验，
   写坏直接拒绝创建（400）——xusi 不必追踪内核每个新配置段
 - `runtime`（可选）：`systemd`（默认，系统进程）、`docker`（容器，host 网络）、
-  `bare`（容器直跑裸进程）或 `win`（Windows 全原生——管理面自身在 Windows）。
+  `win`（Windows 全原生——管理面自身在 Windows；bare 载体已退役）。
   缺省取 `[manager].default_runtime`。docker 要求本机 docker 环境
   （daemon + compose 插件、管理面用户入 docker 组），不满足创建即 400；
-  `systemd`/`docker`/`bare`/`win` 创建后可切换（停止 → 改参 → 启动）。
+  `systemd`/`docker`/`win` 创建后可切换（停止 → 改参 → 启动）。
 - 创建时 xusi 渲染一次 `config.toml`（出生配置：mission/brains/api_key/budgets/
   instance_id/roots/extra_config，chmod 600），**此后 xusi 不再改写该文件**
   （唯一例外：改参按密钥池手术式重渲染 [brain] + [brains.*] 段，见下）。
@@ -130,7 +130,7 @@ curl -X POST http://SERVER:8601/api/agents \
 伪字段 `access_token`。
 
 - `name`/`note`：写注册表即生效
-- `runtime`：切换进程载体（`systemd`/`docker`/`bare`）。**须停止态**——运行中
+- `runtime`：切换进程载体（`systemd`/`docker`）。**须停止态**——运行中
   PATCH 返回 400（提示：停止 → 改参 → 启动）；切换时旧载体防御性清理
   （docker → compose down + 清渲染目录），**切换后不自动启动**。状态全在
   实例目录，切换只换进程载体（迁移场景见 docs/container-runtime.md）。

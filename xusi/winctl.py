@@ -12,7 +12,7 @@ v2.10.32 批次）——新接口内核身体零 web 栈：
 CREATE_NEW_PROCESS_GROUP 脱离管理面存活，内核退出 5s 自动重拉 ≈ Restart=always），
 暂停/恢复/备份冻结窗 = 进程树挂起/恢复（psutil NtSuspend/NtResume）。
 
-Runtime 协议与 systemdctl/dockerctl/barectl 形状对齐（spawn/unit_state/unit_brief/
+Runtime 协议与 systemdctl/dockerctl 形状对齐（spawn/unit_state/unit_brief/
 unit_load_state/stop/restart/main_stopped/kill_signal/reset_failed/manager_running/
 journal_tail）。per-unit 状态文件都在 `<home>/data/`（实例自洽，随 home 迁移）：
 agent.pid（supervisor pid）/ agent.run.json（spawn 参数）/ agent.out（日志）/

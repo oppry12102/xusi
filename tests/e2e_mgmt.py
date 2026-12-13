@@ -237,7 +237,7 @@ def case_m6_patch(a: argparse.Namespace, aid: str) -> None:
     check("M6 patch note 成功", r.returncode == 0, (r.stderr or "")[-120:])
     rec = json.loads(r.stdout) if r.stdout.strip().startswith("{") else {}
     check("M6 note 已写进注册表", rec.get("note") == "e2e 备注", str(rec.get("note")))
-    r = run("patch", aid, "--runtime", "bare")
+    r = run("patch", aid, "--runtime", "docker")
     check("M6 跨载体切换被门控（须先停）", r.returncode != 0, (r.stderr or "")[:100])
 
 

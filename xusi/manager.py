@@ -1,7 +1,7 @@
 """管理面自身的存活判据（不是 agent Runtime 协议）。
 
 `doctor` 需要知道 `xusi.service`（管理面）是否在跑；这是宿主/管理面层的事实，
-不应混进 systemdctl/dockerctl/barectl 的 agent Runtime 协议。
+不应混进 systemdctl/dockerctl 的 agent Runtime 协议。
 """
 from __future__ import annotations
 

@@ -34,7 +34,7 @@ class CreateAgentReq(BaseModel):
                                                 "（每 agent 自带私有副本，可单独迁移）。私有副本创建后不可改；"
                                                 "任何路径都过内核地板闸（≥ 2.7.80）")
     runtime: str | None = Field(None, description="运行时（按平台闸门——违选 400）：Windows 原生机 = win（系统进程 supervisor）"
-                                                  " / docker（原生容器）；POSIX = systemd / bare（容器直跑裸进程）/ docker（host 网络）。"
+                                                  " / docker（原生容器）；POSIX = systemd / docker（host 网络）。"
                                                   "缺省取 [manager].default_runtime（Windows 上缺省 win）；创建后可切换（停止 → 改参 → 启动）")
     timezone: str = Field("", max_length=64,
                           description="展示时区（可选）：IANA 时区名（如 Asia/Shanghai、UTC）——渲染进 "

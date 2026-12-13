@@ -144,7 +144,7 @@ instances/
   挂载会把它盖住，所以原样留着并在 spawn 时告警；把那里的东西改名或搬走即恢复。
 - **宿主视角**：`instances/<id>/share/` 只是个空挂载点——共享内容只在
   `share/` 一份，不在实例目录里。
-- 只挂容器形态（runtime=docker）；systemd / bare 形态不挂。
+- 只挂容器形态（runtime=docker）；systemd 形态不挂。
 
 ## 创建 / 切换
 

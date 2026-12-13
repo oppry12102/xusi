@@ -166,7 +166,7 @@ def load_config() -> XusiConfig:
         cfg.share_dir = Path(os.path.expanduser(str(mgr["share_dir"]))).resolve()
     if "display_timezone" in mgr:
         cfg.display_timezone = str(mgr["display_timezone"])
-    # 三运行时：缺省运行时 + docker 镜像构建参数（详见 dockerctl.py/barectl.py）
+    # 三运行时：缺省运行时 + docker 镜像构建参数（详见 dockerctl.py）
     if "win_stall_s" in mgr:
         try:
             v = int(mgr["win_stall_s"])
@@ -179,7 +179,7 @@ def load_config() -> XusiConfig:
         cfg.win_shell = str(mgr["win_shell"]).strip()
     if "default_runtime" in mgr:
         rt = str(mgr["default_runtime"]).strip()
-        if rt in ("systemd", "docker", "bare", "win"):
+        if rt in ("systemd", "docker", "win"):
             cfg.default_runtime = rt
         else:
             print(f"警告：default_runtime 非法值 {rt!r}（只能是 systemd/docker/bare/win），回退 systemd")

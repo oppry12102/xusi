@@ -30,7 +30,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import __version__, barectl, manager, runtime_contract, winctl
+from . import __version__, manager, runtime_contract, winctl
 from .config import ROOT, get_config
 
 DEPS = ["fastapi>=0.110", "uvicorn[standard]>=0.27", "httpx[socks]>=0.27",
@@ -421,7 +421,7 @@ def cmd_status(args) -> int:
         return 0
     for r in rows:
         proc = r.get("process", {})
-        rt = {"docker": "容器", "bare": "直跑", "win": "Win原生"}.get(r.get("runtime"), "系统")
+        rt = {"docker": "容器", "win": "Win原生"}.get(r.get("runtime"), "系统")
         print(f"{r['id']:28} {rt}:{proc.get('active', '?'):9} "
               f"期望:{r['desired_state']:8} {r['name']}")
     return 0
@@ -715,7 +715,7 @@ def cmd_create(args) -> int:
         r = agentops.create_agent(**body)
     except (agentops.AgentError, ValueError, TypeError, OSError) as e:
         return _cli_agent_error(e)
-    except (systemdctl.SystemdError, dockerctl.DockerError, barectl.BareError,
+    except (systemdctl.SystemdError, dockerctl.DockerError,
             winctl.WinError) as e:
         # 创建含首启拉起：docker/systemd/win 载体故障打印诊断而非 traceback
         return _cli_agent_error(e)
@@ -1032,7 +1032,7 @@ def _remote_status(hosts: list[dict], json_out: bool) -> int:
             continue
         for r in rows:
             proc = r.get("process", {})
-            rt = {"docker": "容器", "bare": "直跑", "win": "Win原生"}.get(r.get("runtime"), "系统")
+            rt = {"docker": "容器", "win": "Win原生"}.get(r.get("runtime"), "系统")
             # v2.10.x 起 port 字段已废——不再读（2026-12-06 主人令：新内核 port 不需要了）
             print(f"  {res['host']:<{w}} {r['id']:22} "
                   f"{rt}:{proc.get('active', '?'):9} 期望:{r['desired_state']:8} {r['name']}")
@@ -1119,7 +1119,7 @@ usage: xusi remote <cmd> [--on NAME] [参数...]
   brains    --on NAME                   推送控制端密钥池到远端（轮换 key / 池变更后）
   create    --on NAME <本地 create 参数>  在指定机器创建 agent（@file/--spec 自动上传）
   patch     --on NAME <agent-id> [--brains a,b] [--name X] [--note Y]
-            [--runtime systemd|docker|bare|win]（按平台闸门：Windows=win/docker；POSIX=systemd/bare/docker）
+            [--runtime systemd|docker|win]（按平台闸门：Windows=win/docker；POSIX=systemd/docker）
             改参（brains 切换 / 簿记 / 运行时，同本地 patch）
   start|stop|pause|resume|restart|delete --on NAME <agent-id>
   mail      --on NAME <agent-id> <text>  投信（与 agent 的唯一写通道）

@@ -1,4 +1,4 @@
-"""Runtime 后端契约：systemd/docker/bare/win/windocker 必须同形。
+"""Runtime 后端契约：systemd/docker/win/windocker 必须同形。
 
 这些方法被 agentops._rt() 全量调用；任何后端漏一个，manage 生命周期就会
 在运行期 NameError。契约单源在 xusi/runtime_contract.py（含平台 × 载体
@@ -8,13 +8,13 @@ import sys
 
 import pytest
 
-from xusi import barectl, dockerctl, systemdctl, winctl, windockerctl
+from xusi import dockerctl, systemdctl, winctl, windockerctl
 from xusi.runtime_contract import REQUIRED, missing, platform_runtimes
 
 
-@pytest.mark.parametrize("module", [systemdctl, dockerctl, barectl, winctl,
+@pytest.mark.parametrize("module", [systemdctl, dockerctl, winctl,
                                     windockerctl],
-                         ids=["systemd", "docker", "bare", "win",
+                         ids=["systemd", "docker", "win",
                               "windocker"])
 def test_runtime_contract(module):
     assert missing(module) == [], (
@@ -30,11 +30,11 @@ def test_contract_does_not_include_manager_or_spawn():
 
 def test_platform_runtimes_matrix(monkeypatch):
     """平台 × 载体矩阵（部署事实）：Windows 原生机只有 win/docker；
-    POSIX 只有 systemd/bare/docker（win 的 spawn 自带 os.name 守卫）。"""
+    POSIX 只有 systemd/docker（win 的 spawn 自带 os.name 守卫）。"""
     monkeypatch.setattr(sys, "platform", "win32")
     assert platform_runtimes() == ("win", "docker")
     monkeypatch.setattr(sys, "platform", "linux")
-    assert platform_runtimes() == ("systemd", "bare", "docker")
+    assert platform_runtimes() == ("systemd", "docker")
 
 
 def test_create_rejects_runtime_not_of_platform():

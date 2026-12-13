@@ -1116,7 +1116,7 @@ async function switchDefault(id, name) {
 
 /* ── 新建 ─────────────────────────────────────────── */
 let _brainsPool = [];
-let _validRt = ["systemd", "docker", "bare", "win"];  // 本平台合法运行时（/api/versions.runtimes）
+let _validRt = ["systemd", "docker", "win"];  // 本平台合法运行时（/api/versions.runtimes）
 let _tzZones = null, _tzDefault = "";   // IANA 时区列表（/api/timezones，惰性取一次）
 async function _ensureTzZones() {
   if (_tzZones === null) {
@@ -1248,16 +1248,15 @@ async function openNew() {
       _tzZones.map(z => `<option value="${esc(z)}">${esc(z)}</option>`).join("");
     // 缺省运行时预选（[manager].default_runtime；非法值由后端同样兜底 systemd）
     const drt = (vs.default_runtime || "").trim();
-    const drt2 = (drt === "docker" || drt === "bare" || drt === "win") ? drt : "systemd";
+    const drt2 = (drt === "docker" || drt === "win") ? drt : "systemd";
     // 运行时下拉按平台动态渲染（/api/versions 的 runtimes = 本平台合法集合，
     // 后端 create/patch 同源闸死）：不出现必死选项，而非「能选不能跑」
     const RT_LABELS = {
       systemd: "系统进程（systemd）",
       docker: "容器（" + ((vs.runtimes || []).includes("win") ? "Windows 原生" : "host 网络") + "；需本机 docker 环境）",
-      bare: "容器直跑（裸进程——AutoDL 等无 systemd/不可嵌套 docker 的容器机）",
       win: "全原生 Windows（win supervisor；管理面本身在 Windows）",
     };
-    const validRt = (vs.runtimes || ["systemd", "docker", "bare", "win"])
+    const validRt = (vs.runtimes || ["systemd", "docker", "win"])
         .filter(r => RT_LABELS[r]);
     _validRt = validRt;
     $("#f-runtime").innerHTML = validRt.map(r =>
@@ -1400,7 +1399,7 @@ async function loadDetailSingle(forceTab, forceRefresh = false, tabSwitched = fa
         <div class="kv">
           <b>id</b><span class="mono">${esc(id)}</span>
           <b>期望态</b><span>${esc(s.desired_state)}</span>
-          <b>运行时</b><span>${s.runtime === "win" ? "Windows 全原生（win supervisor）" : ((s.runtime || "systemd") === "docker" ? "Docker 容器（host 网络）" : (s.runtime === "bare" ? "裸进程直跑" : "systemd 单元（系统进程）"))}</span>
+          <b>运行时</b><span>${s.runtime === "win" ? "Windows 全原生（win supervisor）" : ((s.runtime || "systemd") === "docker" ? "Docker 容器（host 网络）" : "systemd 单元（系统进程）")}</span>
           <b>进程单元</b><span>${s.process?.active}/${esc(s.process?.sub || "")} · 自动重启 ${s.process?.auto_restarts ?? 0} · 在线 ${fmtDur(s.process?.active_since)}</span>
           <b>呼吸</b><span>${daemonRowHtml(s)}</span>
           <b>大脑</b><span>${(s.brains || []).map(esc).join(" → ")}</span>
@@ -1426,7 +1425,7 @@ async function loadDetailSingle(forceTab, forceRefresh = false, tabSwitched = fa
         <div class="kv">
           <b>id</b><span class="mono">${esc(id)}</span>
           <b>期望态</b><span>${esc(s.desired_state)}</span>
-          <b>运行时</b><span>${s.runtime === "win" ? "Windows 全原生（win supervisor）" : ((s.runtime || "systemd") === "docker" ? "Docker 容器（host 网络）" : (s.runtime === "bare" ? "裸进程直跑" : "systemd 单元（系统进程）"))}</span>
+          <b>运行时</b><span>${s.runtime === "win" ? "Windows 全原生（win supervisor）" : ((s.runtime || "systemd") === "docker" ? "Docker 容器（host 网络）" : "systemd 单元（系统进程）")}</span>
           <b>${s.runtime === "win" ? "Win supervisor" : ((s.runtime || "systemd") === "docker" ? "容器" : "进程单元")}</b><span>${s.process?.active}/${esc(s.process?.sub || "")} · 自动重启 ${s.process?.auto_restarts ?? 0} · 在线 ${fmtDur(s.process?.active_since)}</span>
           <b>呼吸</b><span>${daemonRowHtml(s)}</span>
           <b>大脑</b><span>${(s.brains || []).map(esc).join(" → ")}</span>

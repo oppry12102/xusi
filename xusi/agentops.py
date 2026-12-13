@@ -51,7 +51,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from . import (barectl, brains, dockerctl, factsdb, localshare, registry,
+from . import (brains, dockerctl, factsdb, localshare, registry,
                runtime_contract, systemdctl, versions, winctl, windockerctl)
 from .config import get_config
 
@@ -137,15 +137,13 @@ def _unit(agent: dict) -> str:
 
 
 def _rt(agent: dict):
-    """按注册表 runtime 分派运行时模块（Runtime 协议：systemdctl/dockerctl/
-    barectl 函数形状对齐）。旧记录无该字段 → systemd（零迁移，行为与从前一致）。
+    """按注册表 runtime 分派运行时模块（Runtime 协议：systemdctl/dockerctl
+    函数形状对齐）。旧记录无该字段 → systemd（零迁移，行为与从前一致）。
     runtime="docker" 按平台分派：Windows 原生机（本机）走 windockerctl
     （compose + NAT + psutil exec），POSIX 走 dockerctl（host 网络）。"""
     rt = agent.get("runtime")
     if rt == "docker":
         return windockerctl if sys.platform == "win32" else dockerctl
-    if rt == "bare":
-        return barectl
     if rt == "win":
         return winctl
     return systemdctl
@@ -814,11 +812,11 @@ def stop(agent_id: str) -> dict:
     if rt.main_stopped(unit):
         try:
             rt.kill_signal(unit, "SIGCONT")
-        except (systemdctl.SystemdError, dockerctl.DockerError, barectl.BareError, winctl.WinError):
+        except (systemdctl.SystemdError, dockerctl.DockerError, winctl.WinError):
             pass  # 载体已不在也无妨，交给下面的幂等停止
     try:
         rt.stop(unit)
-    except (systemdctl.SystemdError, dockerctl.DockerError, barectl.BareError, winctl.WinError) as e:
+    except (systemdctl.SystemdError, dockerctl.DockerError, winctl.WinError) as e:
         # 载体已消失（曾经 stop 过）视为成功
         if rt.unit_state(unit) != "not-found":
             raise AgentError(str(e))
@@ -1141,7 +1139,7 @@ def patch_agent(agent_id: str, changes: dict, *, apply_restart: bool = False) ->
         _notify_carrier_op(agent_id, "切换", rt, unit)
         try:
             rt.stop(unit)
-        except (systemdctl.SystemdError, dockerctl.DockerError, barectl.BareError, winctl.WinError):
+        except (systemdctl.SystemdError, dockerctl.DockerError, winctl.WinError):
             pass
         if rt in (dockerctl, windockerctl) or runtime_new == "docker":
             try:
@@ -1208,7 +1206,7 @@ def _respawn(agent: dict) -> None:
         if rt.main_stopped(unit):
             try:
                 rt.kill_signal(unit, "SIGCONT")
-            except (systemdctl.SystemdError, dockerctl.DockerError, barectl.BareError, winctl.WinError):
+            except (systemdctl.SystemdError, dockerctl.DockerError, winctl.WinError):
                 pass
         rt.stop(unit)
     _spawn_unit(agent)

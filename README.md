@@ -160,9 +160,9 @@ xusi/
   systemd 单元带 `WatchdogSec` + daemon `sd_notify` 心跳（线程级挂死会重启）；
   docker 载体只保进程死重启（容器内无 sd_notify 消费者）。旧内核没有这层。
 - **多运行时**：每个 agent 可跑 systemd 直跑（默认）、docker 容器（host 网络，
-  需本机 docker 环境）、bare（容器直跑裸进程）或 win（Windows 全原生，
-  本机部署形态），界面一致、仅多「容器/系统/Windows」徽章。
-  systemd/docker/bare 的**切换 = 停止 → 改参 → 启动**（状态全在实例目录——
+  需本机 docker 环境）或 win（Windows 全原生，本机部署形态）——bare
+  （容器直跑裸进程）已退役（全舰零使用）；界面一致、仅多「容器/系统/Windows」徽章。
+  systemd/docker 的**切换 = 停止 → 改参 → 启动**（状态全在实例目录——
   含源码，只换进程载体）；容器镜像 fleet 共享（`xuseek:<version>`）且与实例
   内容解耦，升级内核不重建镜像。
 - **创建地板**：新建只认 xuseek ≥ 2.10.20（`serve` 首启物化；出生供给经
