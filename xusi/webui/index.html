@@ -323,7 +323,6 @@
             <option value="systemd">系统进程（systemd）</option>
             <option value="docker">Docker 容器（host 网络；需本机 docker 环境）</option>
             <option value="bare">容器直跑（裸进程——AutoDL 等无 systemd/不可嵌套 docker 的容器机）</option>
-            <option value="winsvc">Windows 原生（WMI 托管；管理面经 WSL→Windows）</option>
             <option value="win">全原生 Windows（win supervisor；管理面本身在 Windows）</option>
           </select></div>
       </div>
@@ -393,7 +392,6 @@
           <option value="systemd">系统进程（systemd）</option>
           <option value="docker">Docker 容器（host 网络）</option>
           <option value="bare">容器直跑（裸进程）</option>
-          <option value="winsvc">Windows 原生（WMI 托管）</option>
         </select></div>
       <div><label>时区（改后下次呼吸生效，不重启）</label>
         <select id="e-timezone"></select></div>
@@ -952,8 +950,6 @@ function rtBadge(a) {
   const rt = a.runtime || "systemd";
   if (rt === "docker")
     return `<span class="badge b-doc" title="Docker 容器运行时（host 网络）">容器</span>`;
-  if (rt === "winsvc")
-    return `<span class="badge b-sys" title="Windows 原生（WMI 托管）">Windows</span>`;
   return `<span class="badge b-sys" title="systemd 单元运行时">系统</span>`;
 }
 
@@ -1260,7 +1256,7 @@ async function openNew() {
       _tzZones.map(z => `<option value="${esc(z)}">${esc(z)}</option>`).join("");
     // 缺省运行时预选（[manager].default_runtime；非法值由后端同样兜底 systemd）
     const drt = (vs.default_runtime || "").trim();
-    $("#f-runtime").value = (drt === "docker" || drt === "bare" || drt === "winsvc" || drt === "win") ? drt : "systemd";
+    $("#f-runtime").value = (drt === "docker" || drt === "bare" || drt === "win") ? drt : "systemd";
   } catch (e) { $("#f-err").textContent = e.message; }
   dlgNew.showModal();
 }
@@ -1395,7 +1391,7 @@ async function loadDetailSingle(forceTab, forceRefresh = false, tabSwitched = fa
         <div class="kv">
           <b>id</b><span class="mono">${esc(id)}</span>
           <b>期望态</b><span>${esc(s.desired_state)}</span>
-          <b>运行时</b><span>${s.runtime === "winsvc" ? "Windows 原生（WMI 托管）" : ((s.runtime || "systemd") === "docker" ? "Docker 容器（host 网络）" : "systemd 单元（系统进程）")}</span>
+          <b>运行时</b><span>${s.runtime === "win" ? "Windows 全原生（win supervisor）" : ((s.runtime || "systemd") === "docker" ? "Docker 容器（host 网络）" : (s.runtime === "bare" ? "裸进程直跑" : "systemd 单元（系统进程）"))}</span>
           <b>进程单元</b><span>${s.process?.active}/${esc(s.process?.sub || "")} · 自动重启 ${s.process?.auto_restarts ?? 0} · 在线 ${fmtDur(s.process?.active_since)}</span>
           <b>呼吸</b><span>${daemonRowHtml(s)}</span>
           <b>大脑</b><span>${(s.brains || []).map(esc).join(" → ")}</span>
@@ -1421,8 +1417,8 @@ async function loadDetailSingle(forceTab, forceRefresh = false, tabSwitched = fa
         <div class="kv">
           <b>id</b><span class="mono">${esc(id)}</span>
           <b>期望态</b><span>${esc(s.desired_state)}</span>
-          <b>运行时</b><span>${s.runtime === "winsvc" ? "Windows 原生（WMI 托管）" : ((s.runtime || "systemd") === "docker" ? "Docker 容器（host 网络）" : "systemd 单元（系统进程）")}</span>
-          <b>${s.runtime === "winsvc" ? "Windows 进程" : ((s.runtime || "systemd") === "docker" ? "容器" : "进程单元")}</b><span>${s.process?.active}/${esc(s.process?.sub || "")} · 自动重启 ${s.process?.auto_restarts ?? 0} · 在线 ${fmtDur(s.process?.active_since)}</span>
+          <b>运行时</b><span>${s.runtime === "win" ? "Windows 全原生（win supervisor）" : ((s.runtime || "systemd") === "docker" ? "Docker 容器（host 网络）" : (s.runtime === "bare" ? "裸进程直跑" : "systemd 单元（系统进程）"))}</span>
+          <b>${s.runtime === "win" ? "Win supervisor" : ((s.runtime || "systemd") === "docker" ? "容器" : "进程单元")}</b><span>${s.process?.active}/${esc(s.process?.sub || "")} · 自动重启 ${s.process?.auto_restarts ?? 0} · 在线 ${fmtDur(s.process?.active_since)}</span>
           <b>呼吸</b><span>${daemonRowHtml(s)}</span>
           <b>大脑</b><span>${(s.brains || []).map(esc).join(" → ")}</span>
           <b>源码</b><span>xuseek ${esc(s.source_version_observed || s.source_version)}（实例私有副本）</span>

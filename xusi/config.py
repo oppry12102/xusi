@@ -67,24 +67,11 @@ class XusiConfig:
                                  # address/token 齐备才生效（与内核 [[roots]] 交割同规则）。
 
     # —— 双运行时 ——
-    default_runtime: str = "systemd"  # 新建 agent 的缺省运行时：systemd（系统进程）
-                                 # / docker（容器）/ bare（POSIX 直跑）/ winsvc（WSL→WMI
-                                 # 跨界托管）/ win（全原生 Windows——管理面自身在 Windows）。
+    default_runtime: str = "systemd"  # 新建 agent 的缺省运行时：systemd（POSIX 系统进程）
                                  # 未显式配置时按平台兜底：Windows 缺省 win（load_config）。
                                  # 创建对话框预选此值，可逐次覆盖。
                                  # 缺省 systemd 与全量文档一致；要整机缺省容器，
                                  # 在 etc/xusi.toml 显式写 default_runtime = "docker"。
-
-    # —— Windows 原生（winsvc）运行时 ——
-    # WSL 管理面通过 interop + WMI 拉起 Windows launcher（不依赖任务计划程序，
-    # 注册任务需要管理员）；home/source 在 D:，WSL 视图走 /mnt/d。
-    # python/shell 由部署侧提供（内核零依赖 + tzdata）。
-    winsvc_home_root_wsl: str = "/mnt/d/work/xusi/instances"
-    winsvc_home_root_win: str = r"D:\work\xusi\instances"
-    winsvc_python: str = r"D:\work\xuseek-win-venv\Scripts\python.exe"
-    winsvc_shell: str = r"C:\Program Files\Git\bin\bash.exe"
-    winsvc_powershell: str = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
-    winsvc_schtasks: str = "/mnt/c/Windows/System32/schtasks.exe"
 
     # —— 全原生 Windows（win）运行时：管理面自身跑在 Windows 上 ——
     win_stall_s: int = 1800        # 呼吸面看门狗阈值（秒；0 = 关）：win 形态下
@@ -131,17 +118,13 @@ class XusiConfig:
     @property
     def node_id_file(self) -> Path: return self.etc_dir / "node.id"
 
-    def instance_home(self, agent_id: str, runtime: str | None = None) -> Path:
-        if (runtime or "") == "winsvc":
-            return Path(self.winsvc_home_root_wsl) / agent_id
+    def instance_home(self, agent_id: str) -> Path:
         return self.instances_dir / agent_id
 
     def agent_home(self, agent: dict) -> Path:
-        return self.instance_home(str(agent["id"]), agent.get("runtime"))
+        return self.instance_home(str(agent["id"]))
 
     def trash_dir_for(self, runtime: str | None = None) -> Path:
-        if (runtime or "") == "winsvc":
-            return Path(self.winsvc_home_root_wsl) / ".trash"
         return self.trash_dir
 
     def unit_name(self, agent_id: str) -> str:
@@ -157,15 +140,6 @@ class XusiConfig:
         for d in (self.etc_dir, self.instances_dir, self.trash_dir,
                   self.versions_dir, self.share_dir, self.webui_dir):
             d.mkdir(parents=True, exist_ok=True)
-        # Windows 运行时根（/mnt/d）：挂载缺失时不能让整个管理面起不来
-        ws = Path(self.winsvc_home_root_wsl)
-        for d in (ws, ws / ".trash"):
-            try:
-                d.mkdir(parents=True, exist_ok=True)
-            except OSError:
-                pass
-
-
 def load_config() -> XusiConfig:
     raw = _load_toml(ROOT / "etc" / "xusi.toml")
     cfg = XusiConfig(root=ROOT)
@@ -194,56 +168,10 @@ def load_config() -> XusiConfig:
         cfg.win_shell = str(mgr["win_shell"]).strip()
     if "default_runtime" in mgr:
         rt = str(mgr["default_runtime"]).strip()
-        if rt in ("systemd", "docker", "bare", "winsvc", "win"):
+        if rt in ("systemd", "docker", "bare", "win"):
             cfg.default_runtime = rt
         else:
-            print(f"警告：default_runtime 非法值 {rt!r}（只能是 systemd/docker/bare/winsvc），回退 systemd")
-    ws = raw.get("winsvc", {})
-    if isinstance(ws, dict):
-        for k, attr in (
-            ("home_root_wsl", "winsvc_home_root_wsl"),
-            ("home_root_win", "winsvc_home_root_win"),
-            ("python", "winsvc_python"),
-            ("shell", "winsvc_shell"),
-            ("powershell", "winsvc_powershell"),
-            ("schtasks", "winsvc_schtasks"),
-        ):
-            if k in ws:
-                val = str(ws[k]).strip()
-                if val:
-                    setattr(cfg, attr, val)
-    if "docker_pip_index" in mgr:
-        # 三态：键缺失 → None（dockerctl 用内置清华默认）；空串 → ""（显式关闭
-        # 镜像走 pypi.org）；非空 → 指定镜像。TOML 裸写 None/null 是解析错误
-        # （tomllib 拒绝，整文件回退默认并打警告），到不了这里；但引号串
-        # "None"/"none"/"null"（YAML 习惯平移）会原样拼进 UV_INDEX_URL 打坏
-        # 镜像构建——归一为显式关闭（与空串同义）
-        val = mgr["docker_pip_index"]
-        if val is None or str(val).strip().lower() in ("none", "null"):
-            cfg.docker_pip_index = ""
-        else:
-            cfg.docker_pip_index = str(val).strip()
-    if "docker_apt_mirror" in mgr:
-        cfg.docker_apt_mirror = str(mgr["docker_apt_mirror"]).strip()
-    if "docker_extras" in mgr:
-        cfg.docker_extras = str(mgr["docker_extras"]).strip()
-    if "docker_user" in mgr:
-        cfg.docker_user = str(mgr["docker_user"]).strip()
-    if "stall_s" in mgr:
-        print("警告：[manager] stall_s 已退役（v2.10.0）——看门狗归 OS "
-              "（systemd WatchdogSec / compose restart），此项已忽略")
-    if not cfg.docker_user and pwd is not None and hasattr(os, "getuid"):
-        # 缺省 = 管理面用户的 uid + 主组 gid（容器内大脑与管理面同用户——
-        # /data 落盘属主一致，投信等管理面写入不受 root
-        # 属主阻塞）。主组取 passwd 而非 os.getgid()：管理面经 sg/newgrp
-        # 启动时有效组会变，落盘属主要与用户身份一致才稳定。
-        # 平台护栏：pwd/os.getuid 仅 POSIX 有——全原生 Windows 部署没有，
-        # docker_user 留空 = 容器镜像默认用户（config.py 顶部 import 同护栏）
-        try:
-            _gid = pwd.getpwuid(os.getuid()).pw_gid
-        except Exception:
-            _gid = os.getgid()
-        cfg.docker_user = f"{os.getuid()}:{_gid}"
+            print(f"警告：default_runtime 非法值 {rt!r}（只能是 systemd/docker/bare/win），回退 systemd")
     # 平台兜底：etc/xusi.toml 未显式配置 default_runtime 时，Windows 原生
     # 部署缺省 win（systemd/docker/bare 都不可用）；POSIX 维持 systemd。
     if "default_runtime" not in mgr and os.name == "nt":

@@ -170,8 +170,6 @@ def spawn_agent(unit: str, source_dir: str, home: str, *,
     version：随 _spawn_unit 传入（镜像 tag 语义对齐）；创建地板
     （versions.CREATE_FLOOR）已在 create 闸住——能走到这里的内核都是
     新接口（serve 无 --host/--port、serve_ready 事实验收、stop.request 停机）。
-    与 winsvcctl（WSL 管理面经 WMI 跨界托管 Windows agent）互补：win 形态
-    是管理面本身原生跑在 Windows——不经 WSL、不经 /mnt/d。
     """
     if os.name != "nt":
         raise WinError("win 运行时只在 Windows 原生环境可用（POSIX 请用 systemd/bare/docker）")

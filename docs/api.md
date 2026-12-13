@@ -110,18 +110,16 @@ curl -X POST http://SERVER:8601/api/agents \
   末尾（`[amem]` 等内核可选段或未来新段）。落盘前整体 tomllib 校验，
   写坏直接拒绝创建（400）——xusi 不必追踪内核每个新配置段
 - `runtime`（可选）：`systemd`（默认，系统进程）、`docker`（容器，host 网络）、
-  `bare`（容器直跑裸进程）或 `winsvc`（Windows 原生，WSL 管理面经 WMI 托管）。
+  `bare`（容器直跑裸进程）或 `win`（Windows 全原生——管理面自身在 Windows）。
   缺省取 `[manager].default_runtime`。docker 要求本机 docker 环境
   （daemon + compose 插件、管理面用户入 docker 组），不满足创建即 400；
-  winsvc 要求 `[winsvc]` 配置与 Windows Python/Git Bash（见
-  docs/windows-runtime.md）。`systemd`/`docker`/`bare` 创建后可切换；
-  winsvc v1 仅创建/同载体改参（见改参）
+  `systemd`/`docker`/`bare`/`win` 创建后可切换（停止 → 改参 → 启动）。
 - 创建时 xusi 渲染一次 `config.toml`（出生配置：mission/brains/api_key/budgets/
   instance_id/roots/extra_config，chmod 600），**此后 xusi 不再改写该文件**
   （唯一例外：改参按密钥池手术式重渲染 [brain] + [brains.*] 段，见下）。
   `instance_id` = 终身 id（世界唯一、迁移随行）——身份的事实源在实例自己
   身上，注册表只是「本机住着谁」的缓存
-- 启动验收 = 进程载体 active（systemd 单元 / docker 容器 / winsvc 内核进程，
+- 启动验收 = 进程载体 active（systemd 单元 / docker 容器 / win supervisor，
   按 runtime 分派）+ 内核守护已启动：事实账 `serve_ready` 行时间晚于本次
   拉起（兼容旧的 `serve_ready.json` / `stall_floor.json`）。不探 agent 的
   HTTP 端口
@@ -136,8 +134,6 @@ curl -X POST http://SERVER:8601/api/agents \
   PATCH 返回 400（提示：停止 → 改参 → 启动）；切换时旧载体防御性清理
   （docker → compose down + 清渲染目录），**切换后不自动启动**。状态全在
   实例目录，切换只换进程载体（迁移场景见 docs/container-runtime.md）。
-  `winsvc` v1 不支持跨载体切换（home 在 Windows 盘，路径/环境/权限模型不同）；
-  要换载体请保留 id 重建，见 docs/windows-runtime.md
 - `port`：**创建后固定，PATCH 返回 400**——agent 对外联络 = ip+port，
   改端口等于换地址（断已建立的互联与观测台入口）；要换端口只能删了重建
   （或克隆到新端口）
@@ -242,8 +238,8 @@ curl 'http://SERVER:8601/api/agents/{id}/logs?limit=300' \
 
 按 runtime 取最近 N 行（stdout/stderr 捕获，非 agent 接口）：systemd =
 `journalctl --user -u <unit>`；docker = `docker logs --tail N <容器>`
-（compose 渲染时配了 json-file 10m×3 轮转）；winsvc = 读
-`<home>/logs/{launcher,stderr,stdout}.log` 尾部。
+（compose 渲染时配了 json-file 10m×3 轮转）；win = 读
+`<home>/data/agent.out` 尾部。
 
 ## 7. 错误与安全
 

@@ -3,8 +3,6 @@
 
 平台差异只由 --runtime 决定，用例本身不分叉：
   systemd → WSL/Linux 载体（systemd 用户单元，home 在 ~/xusi/instances/）
-  winsvc  → Windows 原生载体（WSL 管理面经 WMI 托管 Windows 进程，home 在
-            D:\\work\\xusi\\instances\\，内核跑在 Windows 上）
 
 用例（失败不阻断后续，末尾统一汇总）：
   M1 出生与就绪    create → 注册表有记录、期望态 running、serve_ready 落账、载体 active
@@ -12,15 +10,15 @@
   M3 观察面        sessions / events / boot / status 四条读得到
   M4 干净停机      stop → 期望态 stopped、进程退干净、daemon_stop 事实落账
   M5 再起与记忆    start → 第二条 serve_ready、账本行数续增（上一具身体的记忆还在）
-  M6 改参          patch note → 注册表更新；非法字段有友好报错；winsvc 不许跨载体切换
+  M6 改参          patch note → 注册表更新；非法字段有友好报错；跨载体切换须先停
   M7 升级内核      upgrade → 实例私有副本换版本、观察面看到新版本号
   M8 掉线拉齐      载体被外力弄停（期望态仍 running）→ reconcile 把它拉回来
   M9 删除          delete → home 进 .trash、注册表注销、进程清理干净
 
 用法：
-    python tests/e2e_mgmt.py --runtime winsvc
+    python tests/e2e_mgmt.py --runtime win
     python tests/e2e_mgmt.py --runtime systemd --id ab12
-    python tests/e2e_mgmt.py --runtime winsvc --keep     # 跑完不删（留现场）
+    python tests/e2e_mgmt.py --runtime win --keep     # 跑完不删（留现场）
 """
 from __future__ import annotations
 
@@ -87,12 +85,11 @@ def wait_for(fn, timeout: float, desc: str, interval: float = 1.0):
 def home_of(agent_id: str, runtime: str) -> Path:
     """实例 home —— 与管理面 config.instance_home 同一口径。"""
     from xusi.config import get_config
-    return get_config().instance_home(agent_id, runtime)
+    return get_config().instance_home(agent_id)
 
 
 def facts_rows(home: Path, type_: str | None = None) -> list[dict]:
-    """读实例事实账——走管理面自己的 factsdb（winsvc home 会先做快照副本：
-    跨 OS 直接开正在被写的 WAL 库会 malformed）。"""
+    """读实例事实账——走管理面自己的 factsdb。"""
     from xusi import factsdb
     try:
         return factsdb.tail(home, type_, 500)
@@ -241,11 +238,7 @@ def case_m6_patch(a: argparse.Namespace, aid: str) -> None:
     rec = json.loads(r.stdout) if r.stdout.strip().startswith("{") else {}
     check("M6 note 已写进注册表", rec.get("note") == "e2e 备注", str(rec.get("note")))
     r = run("patch", aid, "--runtime", "bare")
-    if a.runtime == "winsvc":
-        check("M6 winsvc 不许跨载体切换（有指引）", r.returncode != 0,
-              (r.stderr or "")[:100])
-    else:
-        check("M6 跨载体切换被门控（须先停）", r.returncode != 0, (r.stderr or "")[:100])
+    check("M6 跨载体切换被门控（须先停）", r.returncode != 0, (r.stderr or "")[:100])
 
 
 def case_m7_upgrade(a: argparse.Namespace, aid: str) -> None:
@@ -272,21 +265,16 @@ def case_m8_reconcile(a: argparse.Namespace, aid: str) -> None:
     home = home_of(aid, a.runtime)
     pid = body_pid(home)
     # 外力把载体弄停（期望态仍是 running）
-    if a.runtime == "winsvc":
-        launcher_pid = 0
-        p = home / "data" / "winsvc.launcher.pid"
-        if p.is_file():
-            try:
-                launcher_pid = int(p.read_text(encoding="utf-8").strip() or 0)
-            except ValueError:
-                launcher_pid = 0
-        # taskkill 在 Windows 侧（WSL 里没有这个命令——用完整路径）
-        taskkill = "/mnt/c/Windows/System32/taskkill.exe"
-        target = launcher_pid or pid
-        if target:
-            subprocess.run([taskkill, "/T", "/F", "/PID", str(target)],
-                           capture_output=True)
-        check("M8 外力停掉 Windows 载体", True, f"launcher={launcher_pid} kernel={pid}")
+    if a.runtime == "win":
+        # 硬杀 supervisor（内核成孤儿——reconcile 收尸重拉，M8 验证点）
+        import psutil
+        killed = []
+        for q in psutil.process_iter(["pid", "cmdline"]):
+            cl = " ".join(q.info["cmdline"] or [])
+            if "win_supervisor.py" in cl and aid in cl:
+                q.kill()
+                killed.append(q.info["pid"])
+        check("M8 外力杀掉 win supervisor", bool(killed), f"killed={killed}")
     else:
         unit = f"xusi-a-{aid}"
         subprocess.run(["systemctl", "--user", "stop", unit], capture_output=True)
@@ -321,7 +309,7 @@ def case_m9_delete(a: argparse.Namespace, aid: str) -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--runtime", default="systemd", choices=("systemd", "winsvc"))
+    ap.add_argument("--runtime", default="systemd", choices=("systemd", "win"))
     ap.add_argument("--id", default="", help="4 位小写 hex（省事：留空随机）")
     ap.add_argument("--brain", default="fad0-power")
     ap.add_argument("--source-version", default="v2.10.34-wincmp")
