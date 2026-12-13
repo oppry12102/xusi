@@ -46,8 +46,9 @@ class XusiConfig:
     root: Path = ROOT
     host: str = "0.0.0.0"
     port: int = 8601
-    port_lo: int = 8602          # agent 端口分配下界（8601 归管理面）
-    port_hi: int = 8699
+    # agent 端口分配（port_lo/port_hi/[manager].port_range）已随 v2.10 端口退役
+    # 删除——内核不再发端口，收信口地址归大脑自选（peers.json 自条目）；
+    # 旧配置里的 port_range 键现读即弃（TOML 多余键无副作用）
     versions_dir: Path = ROOT / "versions"  # xuseek 源码唯一事实源：管理员投放 xuseek-<版本号>.zip
     share_dir: Path = ROOT / "share"  # 本地共享目录：同一服务器、同一用户名下的容器智能体
                                       # 共用（挂进各实例世界根的 share/，见 localshare.py）
@@ -159,8 +160,6 @@ def load_config() -> XusiConfig:
     mgr = raw.get("manager", {})
     if "host" in srv: cfg.host = str(srv["host"])
     if "port" in srv: cfg.port = int(srv["port"])
-    lo, hi = mgr.get("port_range", [cfg.port_lo, cfg.port_hi])
-    cfg.port_lo, cfg.port_hi = int(lo), int(hi)
     if "versions_dir" in mgr:
         cfg.versions_dir = Path(os.path.expanduser(str(mgr["versions_dir"]))).resolve()
     if "share_dir" in mgr:

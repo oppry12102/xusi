@@ -46,11 +46,12 @@
 >   `C:/tools/mingit/cmd/git.exe`（PATH 不注入：Dockerfile ENV 的 %PATH% 不
 >   展开（实测），基底镜像 Config.Env 又无可读 PATH,硬编码 PATH = 耦合基底
 >   内部结构；ash 内建 applet 已覆盖常用 POSIX 工具）。
-> - **停滞看门狗（docker 载体专属）**：容器 restart 只管进程死、不管活着
->   不动——管理面 reconcile 用 `factsdb.session_stall`（win_supervisor._stalled
->   同款判据：会话中 + llm_subcall 停滞超阈）判定后 `stall-bounce`（干净停
->   →重拉）。阈值复用 `win_stall_s`（0=关）；win/systemd 载体不经此路
->   （各有 supervisor 内联看门狗 / stall timer，避免双杀）。
+> - **会话健康归内核与智能体，不归管理面**（2026-12-13 复审定案）：reconcile
+>   只做期望态拉齐，不做会话健康判定——llm_subcall 沉默 ≠ 停滞（长工具调用
+>   动辄 40 分钟无模型调用，最勤奋的场景最像停滞），误杀容器毁掉的计算 ≫
+>   漏判的观察成本。载体死活由进程级守护兜住（docker restart / systemd
+>   Restart / win supervisor）；真 wedge 走观测上报，归智能体或管理员处置。
+>   （曾有的 reconcile stall-bounce 已撤——520386a。）
 > - 停止：先落 `data/stop.request`（内核干净停机通道，bind mount 直通）等
 >   进程退出，再 compose down——down 的硬停只是超预算兜底。
 > - bind mount 属主：容器写的文件宿主属主是 `NT VIRTUAL MACHINE\<vmid>`
