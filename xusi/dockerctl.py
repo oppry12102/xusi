@@ -105,9 +105,10 @@ def docker_available() -> tuple[bool, str]:
     try:
         _run(["docker", "version", "--format", "{{.Server.Version}}"], timeout=15)
     except FileNotFoundError:
-        # docker 本体未安装（bare 主机实案：audl-4080）——subprocess.run
-        # 找不到可执行文件时抛 FileNotFoundError，此前未兜底会一路炸穿 doctor
-        return False, "docker 未安装（bare 主机无 docker 属正常形态）"
+        # docker 本体未安装——subprocess.run 找不到可执行文件时抛
+        # FileNotFoundError，此前未兜底会一路炸穿 doctor（POSIX 上无 docker
+        # 属正常形态：该机只用 systemd 载体即可，bare 已退役）
+        return False, "docker 未安装（本机无 docker 环境——POSIX 用 systemd 载体即可）"
     except DockerError as e:
         msg = str(e)
         low = msg.lower()
