@@ -339,8 +339,16 @@ def cmd_serve(args) -> int:
     # 才建 handler，此处先行替换即被拾取）。
     global _serve_log_file
     if sys.stdout is None or sys.stderr is None:
-        logf = (ROOT / "win-serve.log").open("a", buffering=1, encoding="utf-8",
-                                             errors="replace")
+        _logp = ROOT / "win-serve.log"
+        try:
+            if _logp.exists() and _logp.stat().st_size > 16 * 1024 * 1024:
+                _old = _logp.with_name("win-serve.log.old")
+                if _old.exists():
+                    _old.unlink()
+                _logp.rename(_old)
+        except OSError:
+            pass
+        logf = _logp.open("a", buffering=1, encoding="utf-8", errors="replace")
         _serve_log_file = logf
         sys.stdout = logf
         sys.stderr = logf

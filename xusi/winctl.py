@@ -140,9 +140,13 @@ def resolve_shell() -> str:
     for c in _BASH_CANDIDATES:
         if Path(c).is_file():
             return c
-    # PATH 里碰运气（scoop/自定义安装）
+    # PATH 里碰运气（scoop/自定义安装）——但排除 Windows 目录：
+    # C:\Windows\System32\bash.exe 是 WSL 启动器，选它 = run_shell 静默
+    # 跑进 WSL 环境（本机 WSL 已卸载，该文件仍可能随可选功能残留）
     w = shutil.which("bash")
-    return w or ""
+    if w and "\\windows\\" not in w.lower():
+        return w
+    return ""
 
 
 def resolve_python() -> str:
@@ -392,9 +396,14 @@ def manager_running() -> bool:
 
 
 def journal_tail(unit: str, n: int = 200) -> str:
+    """日志尾部（从文件尾读 ≤256KB 再取行——agent.out 无轮转会长得很大，
+    整文件读入 = 内存尖峰）。"""
     try:
-        lines = _paths(unit)["log"].read_text(encoding="utf-8",
-                                              errors="replace").splitlines()
+        with _paths(unit)["log"].open("rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 262144))
+            chunk = f.read().decode("utf-8", errors="replace")
     except Exception:
         return ""
+    lines = chunk.splitlines()
     return "\n".join(lines[-n:])

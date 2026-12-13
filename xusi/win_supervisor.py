@@ -148,6 +148,17 @@ class _Sup:
         while True:
             if self._stop_flag():
                 break
+            # 日志轮转（OS 侧职责）：>16MB 转 .old 保留一代——内核 stdout/stderr
+            # 与 supervisor 行都追加在 agent.out，长跑不轮转会无限增长
+            try:
+                if self.logf.is_file() and self.logf.stat().st_size > 16 * 1024 * 1024:
+                    old = self.logf.with_name(_LOG_FILE + ".old")
+                    if old.exists():
+                        old.unlink()
+                    self.logf.rename(old)
+                    self.log("agent.out >16MB——已轮转为 .old")
+            except OSError:
+                pass
             # 拉起内核（正典入口：python -m xuseek --home <实例根> serve，cwd=源码根）
             logf = None
             proc = None
