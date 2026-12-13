@@ -559,7 +559,7 @@ def create_agent(name: str, mission: str, brain_list: list[str], *,
             agent_id_final = aid_req
         else:
             agent_id_final = gen_id(taken=taken)        # 注册表 + 根目录两处查重
-        home = cfg.instance_home(agent_id_final, runtime)
+        home = cfg.instance_home(agent_id_final)
         unit = cfg.unit_name(agent_id_final)
 
         rec = {

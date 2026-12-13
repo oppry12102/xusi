@@ -38,7 +38,7 @@ class _Cfg:
         return self.root / "instances" / aid
 
     def agent_home(self, agent):
-        return self.instance_home(str(agent["id"]), agent.get("runtime"))
+        return self.instance_home(str(agent["id"]))
 
     def unit_name(self, aid):
         return f"xusi-a-{aid}"
