@@ -319,12 +319,7 @@
         <div style="flex:1"><label>xuseek 版本</label>
           <select id="f-version"><option value="">最新版本</option></select></div>
         <div style="flex:1"><label>运行时</label>
-          <select id="f-runtime">
-            <option value="systemd">系统进程（systemd）</option>
-            <option value="docker">Docker 容器（host 网络；需本机 docker 环境）</option>
-            <option value="bare">容器直跑（裸进程——AutoDL 等无 systemd/不可嵌套 docker 的容器机）</option>
-            <option value="win">全原生 Windows（win supervisor；管理面本身在 Windows）</option>
-          </select></div>
+          <select id="f-runtime"></select></div>
       </div>
     </div>
 
@@ -388,11 +383,7 @@
 
     <div id="e-tab-opt" hidden>
       <div><label>运行时</label>
-        <select id="e-runtime" disabled>
-          <option value="systemd">系统进程（systemd）</option>
-          <option value="docker">Docker 容器（host 网络）</option>
-          <option value="bare">容器直跑（裸进程）</option>
-        </select></div>
+        <select id="e-runtime" disabled></select></div>
       <div><label>时区（改后下次呼吸生效，不重启）</label>
         <select id="e-timezone"></select></div>
       <div><label>备注（可选）</label><input id="e-note" type="text"></div>
@@ -1125,6 +1116,7 @@ async function switchDefault(id, name) {
 
 /* ── 新建 ─────────────────────────────────────────── */
 let _brainsPool = [];
+let _validRt = ["systemd", "docker", "bare", "win"];  // 本平台合法运行时（/api/versions.runtimes）
 let _tzZones = null, _tzDefault = "";   // IANA 时区列表（/api/timezones，惰性取一次）
 async function _ensureTzZones() {
   if (_tzZones === null) {
@@ -1256,7 +1248,24 @@ async function openNew() {
       _tzZones.map(z => `<option value="${esc(z)}">${esc(z)}</option>`).join("");
     // 缺省运行时预选（[manager].default_runtime；非法值由后端同样兜底 systemd）
     const drt = (vs.default_runtime || "").trim();
-    $("#f-runtime").value = (drt === "docker" || drt === "bare" || drt === "win") ? drt : "systemd";
+    const drt2 = (drt === "docker" || drt === "bare" || drt === "win") ? drt : "systemd";
+    // 运行时下拉按平台动态渲染（/api/versions 的 runtimes = 本平台合法集合，
+    // 后端 create/patch 同源闸死）：不出现必死选项，而非「能选不能跑」
+    const RT_LABELS = {
+      systemd: "系统进程（systemd）",
+      docker: "容器（" + ((vs.runtimes || []).includes("win") ? "Windows 原生" : "host 网络") + "；需本机 docker 环境）",
+      bare: "容器直跑（裸进程——AutoDL 等无 systemd/不可嵌套 docker 的容器机）",
+      win: "全原生 Windows（win supervisor；管理面本身在 Windows）",
+    };
+    const validRt = (vs.runtimes || ["systemd", "docker", "bare", "win"])
+        .filter(r => RT_LABELS[r]);
+    _validRt = validRt;
+    $("#f-runtime").innerHTML = validRt.map(r =>
+        `<option value="${r}">${RT_LABELS[r]}</option>`).join("");
+    $("#f-runtime").value = validRt.includes(drt2) ? drt2 : validRt[0];
+    // 编辑对话框同一合法集（切运行时也受平台闸门约束）
+    $("#e-runtime").innerHTML = validRt.map(r =>
+        `<option value="${r}">${RT_LABELS[r]}</option>`).join("");
   } catch (e) { $("#f-err").textContent = e.message; }
   dlgNew.showModal();
 }
@@ -1727,7 +1736,9 @@ async function openEdit(id) {
     $("#e-note").value = s.note || "";
     $("#e-at-state").textContent = atStateText(s);
     $("#e-at-out").hidden = true; $("#e-at-tok").value = "";
-    $("#e-runtime").value = s.runtime || "systemd";
+    // 本平台非法的 runtime（跨机迁移的实例）不进下拉——显示为首个合法值，
+    // 提交时后端闸门仍会按平台裁决
+    $("#e-runtime").value = _validRt.includes(s.runtime) ? s.runtime : _validRt[0];
     // running 时禁用 runtime 切换：后端要求停止态（运行中提交会 400）——
     // 与其「能选不能改」，不如灰显 + hint 说明；停止后恢复可编辑
     const $rt = $("#e-runtime");

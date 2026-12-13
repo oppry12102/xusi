@@ -33,8 +33,8 @@ class CreateAgentReq(BaseModel):
     source_version: str = Field("", description="xuseek 版本号（GET /api/versions）。缺省 = 仓库最新版"
                                                 "（每 agent 自带私有副本，可单独迁移）。私有副本创建后不可改；"
                                                 "任何路径都过内核地板闸（≥ 2.7.80）")
-    runtime: str | None = Field(None, description="运行时：systemd（POSIX 系统进程）/ win（全原生 Windows——管理面自身在 Windows）"
-                                                  "/ docker（容器）/ bare（容器直跑裸进程），docker 需本机 docker 环境（host 网络）。"
+    runtime: str | None = Field(None, description="运行时（按平台闸门——违选 400）：Windows 原生机 = win（系统进程 supervisor）"
+                                                  " / docker（原生容器）；POSIX = systemd / bare（容器直跑裸进程）/ docker（host 网络）。"
                                                   "缺省取 [manager].default_runtime（Windows 上缺省 win）；创建后可切换（停止 → 改参 → 启动）")
     timezone: str = Field("", max_length=64,
                           description="展示时区（可选）：IANA 时区名（如 Asia/Shanghai、UTC）——渲染进 "
@@ -54,8 +54,8 @@ class PatchAgentReq(BaseModel):
     note: str | None = None
     brains: list[str] | None = Field(None, description="大脑列表（首个为默认；故障转移按池序循环——"
                                                         "池序由 xusi 按成本类自动排；下次呼吸生效，不重启）")
-    runtime: str | None = Field(None, description="切换运行时（systemd/docker/win）：须先停止 agent，"
-                                                  "切换后不自动启动（停止 → 改参 → 启动）")
+    runtime: str | None = Field(None, description="切换运行时（按平台闸门：Windows=win/docker；POSIX=systemd/docker）："
+                                                  "须先停止 agent，切换后不自动启动（停止 → 改参 → 启动）")
     timezone: str | None = Field(None, max_length=64,
                                  description="展示时区：IANA 时区名（如 Asia/Shanghai、UTC）——改写 "
                                              "config.toml 的 display_timezone 单键，内核热重载，下次呼吸生效")

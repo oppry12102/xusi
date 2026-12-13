@@ -52,7 +52,7 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from . import (barectl, brains, dockerctl, factsdb, localshare, registry,
-               systemdctl, versions, winctl, windockerctl)
+               runtime_contract, systemdctl, versions, winctl, windockerctl)
 from .config import get_config
 
 
@@ -511,8 +511,16 @@ def create_agent(name: str, mission: str, brain_list: list[str], *,
     if not mission:
         raise AgentError("mission 不能为空")
     runtime = (runtime or "").strip() or cfg.default_runtime
-    if runtime not in ("systemd", "docker", "bare", "win"):
-        raise AgentError(f"runtime 只能是 systemd / docker / bare / win：{runtime!r}")
+    # 平台 × 载体闸门（runtime_contract 单源）：Windows 原生机只收 win/docker，
+    # POSIX 只收 systemd/bare/docker——违选当场 400，不进解压/渲染（那之后的
+    # spawn 爆炸 + 全量回滚是最贵的失败方式）。default_runtime 也过这道闸
+    # （配置写错平台不存在的值，同样拒绝并指路）。
+    if runtime not in runtime_contract.platform_runtimes():
+        raise AgentError(
+            f"runtime 只能是 {' / '.join(runtime_contract.platform_runtimes())}"
+            f"（本平台）：{runtime!r}"
+            + ("——systemd/bare 是 POSIX 载体" if sys.platform == "win32" else
+               "——win 是 Windows 原生载体"))
     brain_list = _validate_brains(brain_list, owner=str(agent_id or ""))
     # 时区：显式给的过 ZoneInfo 校验；缺省 = xusi 宿主系统时区（回退管理面配置）
     tz_raw = (timezone or "").strip()
@@ -1079,8 +1087,15 @@ def patch_agent(agent_id: str, changes: dict, *, apply_restart: bool = False) ->
     runtime_new = None
     if "runtime" in changes:
         rt_new = str(changes["runtime"] or "").strip()
-        if rt_new not in ("systemd", "docker", "win"):
-            raise AgentError(f"runtime 只能是 systemd / docker / win：{rt_new!r}")
+        # 平台 × 载体闸门（与 create 同源 runtime_contract；patch 历史白名单
+        # 本就不含 bare，交集后 POSIX=systemd/docker/win→不含 bare、
+        # Windows=win/docker——顺带修掉 POSIX 上切 win 必死（spawn os.name
+        # 守卫拒）的旧坑）
+        valid_rt = tuple(r for r in ("systemd", "docker", "win")
+                         if r in runtime_contract.platform_runtimes())
+        if rt_new not in valid_rt:
+            raise AgentError(
+                f"runtime 只能是 {' / '.join(valid_rt)}（本平台）：{rt_new!r}")
         cur = agent.get("runtime") or "systemd"
         if rt_new != cur:
             state = _rt(agent).unit_state(_unit(agent))

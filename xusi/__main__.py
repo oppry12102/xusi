@@ -30,7 +30,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import __version__, barectl, manager, winctl
+from . import __version__, barectl, manager, runtime_contract, winctl
 from .config import ROOT, get_config
 
 DEPS = ["fastapi>=0.110", "uvicorn[standard]>=0.27", "httpx[socks]>=0.27",
@@ -1119,7 +1119,7 @@ usage: xusi remote <cmd> [--on NAME] [参数...]
   brains    --on NAME                   推送控制端密钥池到远端（轮换 key / 池变更后）
   create    --on NAME <本地 create 参数>  在指定机器创建 agent（@file/--spec 自动上传）
   patch     --on NAME <agent-id> [--brains a,b] [--name X] [--note Y]
-            [--runtime systemd|docker|bare|win]
+            [--runtime systemd|docker|bare|win]（按平台闸门：Windows=win/docker；POSIX=systemd/bare/docker）
             改参（brains 切换 / 簿记 / 运行时，同本地 patch）
   start|stop|pause|resume|restart|delete --on NAME <agent-id>
   mail      --on NAME <agent-id> <text>  投信（与 agent 的唯一写通道）
@@ -1268,7 +1268,10 @@ def main() -> int:
     c_.add_argument("--brains-group", default="",
                      help="按档位整组选脑：free(免费) / pro(pro 档) / flash(flash 档) / agg(聚合)；"
                           "与 --brains 二选一。整组选时池序仍由 xusi 按成本类排")
-    c_.add_argument("--runtime", default="", help="systemd / docker / bare / win（缺省取配置默认——Windows 上缺省 win）")
+    c_.add_argument("--runtime", default="",
+                    choices=["", *runtime_contract.platform_runtimes()],
+                    help=f"本平台可用：{' / '.join(runtime_contract.platform_runtimes())}"
+                         "（缺省取配置默认——Windows 上缺省 win）")
     c_.add_argument("--budgets", default=None, help="JSON 字符串")
     c_.add_argument("--note", default=None)
     c_.add_argument("--source-version", default=None)
@@ -1312,7 +1315,8 @@ def main() -> int:
                           "顺序由 xusi 按成本类自动排（聚合→自托管→月卡→付费）："
                           "第一条 = 主脑，其余 = 换腿次序——换腿先烧付费腿就等于绕过成本次序")
     pt_.add_argument("--runtime", default=None,
-                     choices=("systemd", "docker", "bare", "win"))
+                     choices=tuple(r for r in ("systemd", "docker", "win")
+                                   if r in runtime_contract.platform_runtimes()))
     pt_.add_argument("--timezone", default=None,
                      help="IANA 时区名（如 Asia/Shanghai）——改展示时区，下次呼吸生效")
     pt_.add_argument("--access-token", default=None, choices=("regen", "clear"),

@@ -8,7 +8,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 
-from .. import __version__, brains, node, ports, registry, versions
+from .. import __version__, brains, node, ports, registry, runtime_contract, versions
 from ..config import get_config, live_default_roots
 from .auth import require_admin, require_auth
 from .models import PatchNodeReq
@@ -88,6 +88,9 @@ def api_versions(_rec: dict = Depends(require_admin)) -> dict:
     return {"repo_dir": str(get_config().versions_dir),
             "default_ready": bool(versions.list_versions()),
             "default_runtime": get_config().default_runtime,
+            # 本平台可用运行时（创建对话框动态渲染下拉——违选后端已闸死，
+            # 这里让 UI 根本不出现必死选项）
+            "runtimes": list(runtime_contract.platform_runtimes()),
             "versions": versions.list_versions()}
 
 
