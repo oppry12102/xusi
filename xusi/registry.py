@@ -10,7 +10,11 @@ CLI 进程互不可见，进程内锁管不住这两者（file_lock，见下）�
 """
 from __future__ import annotations
 
-import fcntl
+try:  # POSIX flock；Windows = msvcrt 范围锁（进程退出自动释放）
+    import fcntl
+except ImportError:
+    fcntl = None
+    import msvcrt
 import hmac
 import json
 import os
@@ -57,7 +61,11 @@ def file_lock():
                 os.chmod(f, 0o600)
             except OSError:
                 pass
-            fcntl.flock(_lock_fd, fcntl.LOCK_EX)
+            if fcntl is not None:
+                fcntl.flock(_lock_fd, fcntl.LOCK_EX)
+            else:
+                _lock_fd.seek(0)
+                msvcrt.locking(_lock_fd.fileno(), msvcrt.LK_LOCK, 1)
         _lock_depth += 1
     try:
         yield
@@ -65,7 +73,11 @@ def file_lock():
         with _LOCK:
             _lock_depth -= 1
             if _lock_depth == 0:
-                fcntl.flock(_lock_fd, fcntl.LOCK_UN)
+                if fcntl is not None:
+                    fcntl.flock(_lock_fd, fcntl.LOCK_UN)
+                else:
+                    _lock_fd.seek(0)
+                    msvcrt.locking(_lock_fd.fileno(), msvcrt.LK_UNLCK, 1)
                 _lock_fd.close()
                 _lock_fd = None
 

@@ -34,9 +34,10 @@ class CreateAgentReq(BaseModel):
                                                 "（每 agent 自带私有副本，可单独迁移）。私有副本创建后不可改；"
                                                 "任何路径都过内核地板闸（≥ 2.7.80）")
     runtime: str | None = Field(None, description="运行时：systemd（默认，系统进程）/ docker（容器）/ bare（容器直跑裸进程）/ "
-                                                  "winsvc（Windows 原生，WMI 托管），docker 需本机 docker 环境（host 网络）。"
-                                                  "缺省取 [manager].default_runtime；systemd/docker/bare 创建后可切换（停止 → 改参 → 启动），"
-                                                  "winsvc v1 仅创建/同载体改参")
+                                                  "winsvc（Windows 原生，WSL 管理面经 WMI 跨界托管）/ win（全原生 Windows——管理面自身在 Windows），"
+                                                  "docker 需本机 docker 环境（host 网络）。"
+                                                  "缺省取 [manager].default_runtime（Windows 上缺省 win）；systemd/docker/bare/win 创建后可切换"
+                                                  "（停止 → 改参 → 启动），winsvc v1 仅创建/同载体改参")
     timezone: str = Field("", max_length=64,
                           description="展示时区（可选）：IANA 时区名（如 Asia/Shanghai、UTC）——渲染进 "
                                       "config.toml 的 display_timezone（内核 now 工具与展示层本地时区），"

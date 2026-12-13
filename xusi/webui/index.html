@@ -324,6 +324,7 @@
             <option value="docker">Docker 容器（host 网络；需本机 docker 环境）</option>
             <option value="bare">容器直跑（裸进程——AutoDL 等无 systemd/不可嵌套 docker 的容器机）</option>
             <option value="winsvc">Windows 原生（WMI 托管；管理面经 WSL→Windows）</option>
+            <option value="win">全原生 Windows（win supervisor；管理面本身在 Windows）</option>
           </select></div>
       </div>
     </div>
@@ -1259,7 +1260,7 @@ async function openNew() {
       _tzZones.map(z => `<option value="${esc(z)}">${esc(z)}</option>`).join("");
     // 缺省运行时预选（[manager].default_runtime；非法值由后端同样兜底 systemd）
     const drt = (vs.default_runtime || "").trim();
-    $("#f-runtime").value = (drt === "docker" || drt === "bare" || drt === "winsvc") ? drt : "systemd";
+    $("#f-runtime").value = (drt === "docker" || drt === "bare" || drt === "winsvc" || drt === "win") ? drt : "systemd";
   } catch (e) { $("#f-err").textContent = e.message; }
   dlgNew.showModal();
 }

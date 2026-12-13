@@ -51,7 +51,7 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from . import (barectl, brains, dockerctl, factsdb, localshare, registry,
-               systemdctl, versions, winsvcctl)
+               systemdctl, versions, winsvcctl, winctl)
 from .config import get_config
 
 
@@ -145,6 +145,8 @@ def _rt(agent: dict):
         return barectl
     if rt == "winsvc":
         return winsvcctl
+    if rt == "win":
+        return winctl
     return systemdctl
 
 
@@ -182,6 +184,9 @@ def _spawn_unit(agent: dict) -> None:
     elif rt is winsvcctl:
         # Windows 原生：本地共享（symlink）语义不同，v1 不挂；部署侧如需
         # 共享目录自行放 workspace/share/。
+        pass
+    elif rt is winctl:
+        # 全原生 Windows（管理面本身在 Windows 上）：无本地共享语义。
         pass
     else:
         # 系统形态：不挂载（宿主直通），种相对路径版指南（缺则种）
@@ -509,8 +514,8 @@ def create_agent(name: str, mission: str, brain_list: list[str], *,
     if not mission:
         raise AgentError("mission 不能为空")
     runtime = (runtime or "").strip() or cfg.default_runtime
-    if runtime not in ("systemd", "docker", "bare", "winsvc"):
-        raise AgentError(f"runtime 只能是 systemd / docker / bare / winsvc：{runtime!r}")
+    if runtime not in ("systemd", "docker", "bare", "winsvc", "win"):
+        raise AgentError(f"runtime 只能是 systemd / docker / bare / winsvc / win：{runtime!r}")
     brain_list = _validate_brains(brain_list, owner=str(agent_id or ""))
     # 时区：显式给的过 ZoneInfo 校验；缺省 = xusi 宿主系统时区（回退管理面配置）
     tz_raw = (timezone or "").strip()
@@ -805,11 +810,11 @@ def stop(agent_id: str) -> dict:
     if rt.main_stopped(unit):
         try:
             rt.kill_signal(unit, "SIGCONT")
-        except (systemdctl.SystemdError, dockerctl.DockerError, barectl.BareError, winsvcctl.WinsvcError):
+        except (systemdctl.SystemdError, dockerctl.DockerError, barectl.BareError, winsvcctl.WinsvcError, winctl.WinError):
             pass  # 载体已不在也无妨，交给下面的幂等停止
     try:
         rt.stop(unit)
-    except (systemdctl.SystemdError, dockerctl.DockerError, barectl.BareError, winsvcctl.WinsvcError) as e:
+    except (systemdctl.SystemdError, dockerctl.DockerError, barectl.BareError, winsvcctl.WinsvcError, winctl.WinError) as e:
         # 载体已消失（曾经 stop 过）视为成功
         if rt.unit_state(unit) != "not-found":
             raise AgentError(str(e))
@@ -1083,7 +1088,7 @@ def patch_agent(agent_id: str, changes: dict, *, apply_restart: bool = False) ->
     runtime_new = None
     if "runtime" in changes:
         rt_new = str(changes["runtime"] or "").strip()
-        if rt_new not in ("systemd", "docker", "winsvc"):
+        if rt_new not in ("systemd", "docker", "winsvc", "win"):
             raise AgentError(f"runtime 只能是 systemd / docker / winsvc：{rt_new!r}")
         cur = agent.get("runtime") or "systemd"
         if rt_new != cur:
@@ -1133,7 +1138,7 @@ def patch_agent(agent_id: str, changes: dict, *, apply_restart: bool = False) ->
         _notify_carrier_op(agent_id, "切换", rt, unit)
         try:
             rt.stop(unit)
-        except (systemdctl.SystemdError, dockerctl.DockerError, barectl.BareError, winsvcctl.WinsvcError):
+        except (systemdctl.SystemdError, dockerctl.DockerError, barectl.BareError, winsvcctl.WinsvcError, winctl.WinError):
             pass
         if rt is dockerctl or runtime_new == "docker":
             try:
@@ -1199,7 +1204,7 @@ def _respawn(agent: dict) -> None:
         if rt.main_stopped(unit):
             try:
                 rt.kill_signal(unit, "SIGCONT")
-            except (systemdctl.SystemdError, dockerctl.DockerError, barectl.BareError, winsvcctl.WinsvcError):
+            except (systemdctl.SystemdError, dockerctl.DockerError, barectl.BareError, winsvcctl.WinsvcError, winctl.WinError):
                 pass
         rt.stop(unit)
     _spawn_unit(agent)

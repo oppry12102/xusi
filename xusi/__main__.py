@@ -29,7 +29,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import __version__, barectl, manager
+from . import __version__, barectl, manager, winctl
 from .config import ROOT, get_config
 
 DEPS = ["fastapi>=0.110", "uvicorn[standard]>=0.27", "httpx[socks]>=0.27",
@@ -145,12 +145,15 @@ def cmd_install(args) -> int:
             _sh.copy(example, cfg.brains_file)
             cfg.brains_file.chmod(0o600)
             print("==> 已从模板创建 etc/brains.toml（空 key）——请填入至少一家 api_key 后再建 agent")
-    unit_dir = Path.home() / ".config" / "systemd" / "user"
-    unit_dir.mkdir(parents=True, exist_ok=True)
-    unit = unit_dir / "xusi.service"
-    unit.write_text(UNIT_TEMPLATE.format(root=ROOT, py=py), encoding="utf-8")
-    subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
-    subprocess.run(["systemctl", "--user", "enable", "--now", "xusi.service"], check=True)
+    if os.name == "nt":
+        _install_windows_task(py)
+    else:
+        unit_dir = Path.home() / ".config" / "systemd" / "user"
+        unit_dir.mkdir(parents=True, exist_ok=True)
+        unit = unit_dir / "xusi.service"
+        unit.write_text(UNIT_TEMPLATE.format(root=ROOT, py=py), encoding="utf-8")
+        subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
+        subprocess.run(["systemctl", "--user", "enable", "--now", "xusi.service"], check=True)
 
     # 首次安装：生成 [admin].secret（管理面 admin token）。已存在则不动
     # （重跑 install 不轮换）。
@@ -165,12 +168,56 @@ def cmd_install(args) -> int:
         print(f"    {secret}\n")
         print(f"  WebUI:  http://127.0.0.1:{cfg.port}/")
         print("════════════════════════════════════════════════════")
-    subprocess.run(["systemctl", "--user", "status", "xusi.service",
-                    "--no-pager", "-l"], check=False)
+    if os.name != "nt":
+        subprocess.run(["systemctl", "--user", "status", "xusi.service",
+                        "--no-pager", "-l"], check=False)
     return 0
 
 
+def _install_windows_task(py: str) -> None:
+    """Windows 全原生：管理面自启 = 任务计划（登录时跑 serve，隐藏窗口）。
+
+    - 生成 <ROOT>/win-serve.ps1（cd 到根目录 + 起 serve，日志落 win-serve.log）
+    - schtasks /sc onlogon 注册任务 xusi（/f 同名覆盖）；serve 启动 reconcile
+      按注册表期望态拉齐 agent——重启自愈链闭环
+    - 卸载：`xusi uninstall`（schtasks /delete）
+    - ONLOGON 注册通常要管理员权限；失败打印可手工执行的命令
+    """
+    ps1 = ROOT / "win-serve.ps1"
+    python_exe = str(Path(py).resolve())
+    log_path = ROOT / "win-serve.log"
+    ps1.write_text(
+        "# 由 `xusi install` 生成——任务计划 xusi 的动作体（改根目录请重跑 install）\n"
+        f"Set-Location -LiteralPath '{ROOT}'\n"
+        f"& '{python_exe}' -m xusi serve *>&1 | "
+        f"Tee-Object -FilePath '{log_path}' -Append\n",
+        encoding="utf-8")
+    tr = (f"powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass "
+          f"-File \"{ps1}\"")
+    r = subprocess.run(["schtasks", "/Create", "/F", "/TN", "xusi",
+                        "/SC", "ONLOGON", "/TR", tr],
+                       capture_output=True, text=True)
+    if r.returncode == 0:
+        print(f"==> 已注册任务计划 xusi（登录自启 serve；动作体 {ps1}）")
+        subprocess.run(["schtasks", "/Run", "/TN", "xusi"], capture_output=True)
+        print(f"==> 已启动 xusi 服务任务（web 默认 http://127.0.0.1:{cfg.port}/）")
+    else:
+        err = (r.stderr or r.stdout or "").strip().splitlines()
+        print(f"警告：任务计划注册失败（{(err[-1] if err else r.returncode)}）"
+              "——可手工执行：\n"
+              f'  schtasks /Create /F /TN xusi /SC ONLOGON /TR "{tr}"\n'
+              "（或先不装自启，手工 `python -m xusi serve` 也可用）")
+
+
 def cmd_uninstall(_args) -> int:
+    if os.name == "nt":
+        subprocess.run(["schtasks", "/End", "/TN", "xusi"],
+                       capture_output=True, text=True)
+        subprocess.run(["schtasks", "/Delete", "/F", "/TN", "xusi"],
+                       capture_output=True, text=True)
+        print("已停止并移除任务计划 xusi（agent 的实例目录与注册表保留，"
+              "agent supervisor 不动）")
+        return 0
     subprocess.run(["systemctl", "--user", "disable", "--now", "xusi.service"],
                    check=False)
     unit = Path.home() / ".config" / "systemd" / "user" / "xusi.service"
@@ -279,7 +326,7 @@ def cmd_status(args) -> int:
         return 0
     for r in rows:
         proc = r.get("process", {})
-        rt = {"docker": "容器", "bare": "直跑", "winsvc": "Windows"}.get(r.get("runtime"), "系统")
+        rt = {"docker": "容器", "bare": "直跑", "winsvc": "WSL→Win", "win": "Win原生"}.get(r.get("runtime"), "系统")
         print(f"{r['id']:28} {rt}:{proc.get('active', '?'):9} "
               f"期望:{r['desired_state']:8} {r['name']}")
     return 0
@@ -371,8 +418,31 @@ def cmd_doctor(args) -> int:
             ok = False
 
     print(f"墟司 doctor（v{__version__}，root={ROOT}）")
-    check("systemd 用户会话", subprocess.run(
-        ["systemctl", "--user", "is-system-running"], capture_output=True).returncode in (0, 1))
+    if os.name == "nt":
+        # 全原生 Windows：生命周期走 win 运行时（winctl supervisor），systemd 无关
+        print("  [INFO] Windows 全原生部署——agent 生命周期走 win 运行时"
+              "（winctl supervisor + stop.request 停机 + psutil 树挂起）")
+        import importlib.util
+        import psutil as _psmod
+        step_ok = importlib.util.find_spec("psutil") is not None
+        check("psutil 可用（win 运行时进程树原语）", step_ok,
+              f"v{_psmod.__version__}" if step_ok else "缺失——venv 里 `pip install psutil`")
+        step_ok = importlib.util.find_spec("tzdata") is not None
+        check("tzdata 可用（内核 zoneinfo 显示时区）", step_ok,
+              "已装" if step_ok else "缺失——`pip install tzdata`（否则显示时区报 ZoneInfoNotFoundError）")
+        try:
+            _sh = winctl.resolve_shell()
+            check("POSIX shell（win_shell / Git Bash）", bool(_sh),
+                  _sh or "没找到 Git Bash——装 Git for Windows，或 [manager] 配 win_shell")
+        except Exception as _e:
+            check("POSIX shell（win_shell / Git Bash）", False, str(_e))
+        try:
+            check("内核解释器（win_python / venv python）", True, winctl.resolve_python())
+        except Exception as _e:
+            check("内核解释器（win_python / venv python）", False, str(_e))
+    else:
+        check("systemd 用户会话", subprocess.run(
+            ["systemctl", "--user", "is-system-running"], capture_output=True).returncode in (0, 1))
     # xuseek 源码唯一事实源 = versions/ 里的 zip（新建 agent 取最新版作实例
     # 私有副本）；仓库为空则无法创建 agent，算 FAIL。
     vs = versions.list_versions()
@@ -414,15 +484,16 @@ def cmd_doctor(args) -> int:
     else:
         check("管理面端口空闲或已由本服务监听", False,
               f"端口 {cfg.port} 无监听但 bind 被拒——可能刚停止（TIME_WAIT 窗口），稍候重试")
-    try:
-        unpriv = Path("/proc/sys/net/ipv4/ip_unprivileged_port_start").read_text().strip()
-    except OSError:
-        unpriv = ""
-    check("非 root 可绑低端口（ip_unprivileged_port_start=0）", unpriv == "0",
-          "" if unpriv == "0" else
-          (f"当前值 {unpriv or '?'}——80/443 直听会被拒："
-           f"`sudo sysctl -w net.ipv4.ip_unprivileged_port_start=0` 并落 "
-           f"/etc/sysctl.d/99-unprivileged-ports.conf（remote install 已缺省铺好）"))
+    if os.name != "nt":
+        try:
+            unpriv = Path("/proc/sys/net/ipv4/ip_unprivileged_port_start").read_text().strip()
+        except OSError:
+            unpriv = ""
+        check("非 root 可绑低端口（ip_unprivileged_port_start=0）", unpriv == "0",
+              "" if unpriv == "0" else
+              (f"当前值 {unpriv or '?'}——80/443 直听会被拒："
+               f"`sudo sysctl -w net.ipv4.ip_unprivileged_port_start=0` 并落 "
+               f"/etc/sysctl.d/99-unprivileged-ports.conf（remote install 已缺省铺好）"))
     if getattr(args, "mode", "serve") == "cli":
         print("  [INFO] CLI 模式：跳过管理面 token 检查（CLI 直调不鉴权 HTTP）")
     else:
@@ -548,7 +619,7 @@ def cmd_create(args) -> int:
     except (agentops.AgentError, ValueError, TypeError, OSError) as e:
         return _cli_agent_error(e)
     except (systemdctl.SystemdError, dockerctl.DockerError, barectl.BareError,
-            winsvcctl.WinsvcError) as e:
+            winsvcctl.WinsvcError, winctl.WinError) as e:
         # 创建含首启拉起：docker/systemd/winsvc 载体故障打印诊断而非 traceback
         return _cli_agent_error(e)
     if getattr(args, "json", False):
@@ -567,11 +638,12 @@ def cmd_agent_op(args) -> int:
     from .dockerctl import DockerError
     from .systemdctl import SystemdError
     from .winsvcctl import WinsvcError
+    from .winctl import WinError
     fn = {"start": agentops.start, "stop": agentops.stop, "pause": agentops.pause,
           "resume": agentops.resume, "restart": agentops.restart}[args.op]
     try:
         r = fn(args.agent_id)
-    except (agentops.AgentError, SystemdError, DockerError, WinsvcError) as e:
+    except (agentops.AgentError, SystemdError, DockerError, WinsvcError, WinError) as e:
         # 载体故障（docker daemon 未起/镜像失败等）也要打印诊断而非 traceback
         return _cli_agent_error(e)
     print(f"  {args.op} ok: {r['id']} 期望态={r.get('desired_state', '')}")
@@ -596,6 +668,7 @@ def cmd_patch(args) -> int:
     from .dockerctl import DockerError
     from .systemdctl import SystemdError
     from .winsvcctl import WinsvcError
+    from .winctl import WinError
     changes: dict = {}
     if args.name is not None:
         changes["name"] = args.name
@@ -624,7 +697,7 @@ def cmd_patch(args) -> int:
         return 2
     try:
         r = agentops.patch_agent(args.agent_id, changes)
-    except (agentops.AgentError, SystemdError, DockerError, WinsvcError) as e:
+    except (agentops.AgentError, SystemdError, DockerError, WinsvcError, WinError) as e:
         # 切 runtime 要查/停旧载体（unit_state/stop）：载体故障打印诊断而非 traceback
         return _cli_agent_error(e)
     if getattr(args, "json", False):
@@ -645,10 +718,11 @@ def cmd_upgrade(args) -> int:
     from .dockerctl import DockerError
     from .systemdctl import SystemdError
     from .winsvcctl import WinsvcError
+    from .winctl import WinError
     try:
         r = agentops.upgrade_kernel(args.agent_id, version=args.version or "",
                                     force=bool(args.force))
-    except (agentops.AgentError, SystemdError, DockerError, WinsvcError) as e:
+    except (agentops.AgentError, SystemdError, DockerError, WinsvcError, WinError) as e:
         return _cli_agent_error(e)
     if not r.get("upgraded"):
         print(f"  未升级：{r['id']}（{r.get('from')} → {r.get('to')}）")
@@ -864,7 +938,7 @@ def _remote_status(hosts: list[dict], json_out: bool) -> int:
             continue
         for r in rows:
             proc = r.get("process", {})
-            rt = {"docker": "容器", "bare": "直跑", "winsvc": "Windows"}.get(r.get("runtime"), "系统")
+            rt = {"docker": "容器", "bare": "直跑", "winsvc": "WSL→Win", "win": "Win原生"}.get(r.get("runtime"), "系统")
             # v2.10.x 起 port 字段已废——不再读（2026-12-06 主人令：新内核 port 不需要了）
             print(f"  {res['host']:<{w}} {r['id']:22} "
                   f"{rt}:{proc.get('active', '?'):9} 期望:{r['desired_state']:8} {r['name']}")
@@ -1008,6 +1082,11 @@ def _remote_main(argv: list[str]) -> int:
 
 def cmd_remote(args) -> int:
     from . import remote
+    if os.name == "nt":
+        # 远端 fan-out = 系统 ssh + sshpass（POSIX 件）——全原生 Windows 暂不支持
+        print("error: 远端 fan-out（remote）依赖 POSIX ssh/sshpass，"
+              "Windows 原生环境暂不支持（请在 WSL/POSIX 管理面上用）", file=sys.stderr)
+        return 2
     rfn = args.rfn
     try:
         if rfn in ("status", "doctor"):
@@ -1044,6 +1123,14 @@ def cmd_remote(args) -> int:
 
 
 def main() -> int:
+    if os.name == "nt":
+        # Windows 控制台缺省 GBK——管理面输出是 UTF-8 中文/符号，统一
+        # reconfigure（坏字符替换，不让打印炸整个命令）
+        for stream in (sys.stdout, sys.stderr):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
     # remote 走手工分发（REMAINDER 透传与 argparse 不兼容）；先于 parse_args 拦截
     if len(sys.argv) > 1 and sys.argv[1] == "remote":
         return _remote_main(sys.argv[2:])
@@ -1087,7 +1174,7 @@ def main() -> int:
     c_.add_argument("--brains-group", default="",
                      help="按档位整组选脑：free(免费) / pro(pro 档) / flash(flash 档) / agg(聚合)；"
                           "与 --brains 二选一。整组选时池序仍由 xusi 按成本类排")
-    c_.add_argument("--runtime", default="", help="systemd / docker / bare / winsvc（缺省取配置默认）")
+    c_.add_argument("--runtime", default="", help="systemd / docker / bare / winsvc / win（缺省取配置默认——Windows 上缺省 win）")
     c_.add_argument("--budgets", default=None, help="JSON 字符串")
     c_.add_argument("--note", default=None)
     c_.add_argument("--source-version", default=None)
@@ -1131,7 +1218,7 @@ def main() -> int:
                           "顺序由 xusi 按成本类自动排（聚合→自托管→月卡→付费）："
                           "第一条 = 主脑，其余 = 换腿次序——换腿先烧付费腿就等于绕过成本次序")
     pt_.add_argument("--runtime", default=None,
-                     choices=("systemd", "docker", "bare", "winsvc"))
+                     choices=("systemd", "docker", "bare", "winsvc", "win"))
     pt_.add_argument("--timezone", default=None,
                      help="IANA 时区名（如 Asia/Shanghai）——改展示时区，下次呼吸生效")
     pt_.add_argument("--access-token", default=None, choices=("regen", "clear"),

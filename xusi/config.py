@@ -17,7 +17,11 @@ Phase 1.2 时两台克隆 xusi 共享 fd410411419d 就是这个原因。/etc/mac
 from __future__ import annotations
 
 import os
-import pwd
+
+try:  # POSIX 专属；Windows 无 pwd（docker_user 走容器默认；win 运行时不需要它）
+    import pwd
+except ImportError:
+    pwd = None
 import secrets
 import tomllib
 from dataclasses import dataclass, field
@@ -64,7 +68,9 @@ class XusiConfig:
 
     # —— 双运行时 ——
     default_runtime: str = "systemd"  # 新建 agent 的缺省运行时：systemd（系统进程）
-                                 # 或 docker（容器，host 网络；需本机 docker 环境）。
+                                 # / docker（容器）/ bare（POSIX 直跑）/ winsvc（WSL→WMI
+                                 # 跨界托管）/ win（全原生 Windows——管理面自身在 Windows）。
+                                 # 未显式配置时按平台兜底：Windows 缺省 win（load_config）。
                                  # 创建对话框预选此值，可逐次覆盖。
                                  # 缺省 systemd 与全量文档一致；要整机缺省容器，
                                  # 在 etc/xusi.toml 显式写 default_runtime = "docker"。
@@ -79,6 +85,15 @@ class XusiConfig:
     winsvc_shell: str = r"C:\Program Files\Git\bin\bash.exe"
     winsvc_powershell: str = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
     winsvc_schtasks: str = "/mnt/c/Windows/System32/schtasks.exe"
+
+    # —— 全原生 Windows（win）运行时：管理面自身跑在 Windows 上 ——
+    win_stall_s: int = 1800        # 呼吸面看门狗阈值（秒；0 = 关）：win 形态下
+                                 # supervisor 每 60s 巡检事实账（session-watchdog
+                                 # 配方），会话停滞超阈杀内核重拉。
+    win_python: str = ""           # 内核解释器：缺省 = 管理面 venv 自己的 python
+                                 # （内核零第三方依赖，只要求 ≥3.11 + tzdata）。
+    win_shell: str = ""            # XUSEEK_SHELL：POSIX 兼容 shell（run_shell 必需，
+                                 # 内核不退回 cmd.exe）。缺省探测 Git Bash 常见落点。
     docker_pip_index: str | None = None  # docker 镜像构建/运行时的 PyPI 镜像：
                                  # None = 内置默认（清华）；"" = 关闭镜像走 pypi.org。
     docker_apt_mirror: str = "mirrors.tencentyun.com"  # debian 源镜像（仅构建期生效，
@@ -167,9 +182,19 @@ def load_config() -> XusiConfig:
     if "display_timezone" in mgr:
         cfg.display_timezone = str(mgr["display_timezone"])
     # 三运行时：缺省运行时 + docker 镜像构建参数（详见 dockerctl.py/barectl.py）
+    if "win_stall_s" in mgr:
+        try:
+            v = int(mgr["win_stall_s"])
+            cfg.win_stall_s = v if v >= 0 else cfg.win_stall_s
+        except (TypeError, ValueError):
+            print(f"警告：win_stall_s 非法值 {mgr['win_stall_s']!r}（应为 ≥0 的秒数，0=关）")
+    if "win_python" in mgr:
+        cfg.win_python = str(mgr["win_python"]).strip()
+    if "win_shell" in mgr:
+        cfg.win_shell = str(mgr["win_shell"]).strip()
     if "default_runtime" in mgr:
         rt = str(mgr["default_runtime"]).strip()
-        if rt in ("systemd", "docker", "bare", "winsvc"):
+        if rt in ("systemd", "docker", "bare", "winsvc", "win"):
             cfg.default_runtime = rt
         else:
             print(f"警告：default_runtime 非法值 {rt!r}（只能是 systemd/docker/bare/winsvc），回退 systemd")
@@ -207,16 +232,22 @@ def load_config() -> XusiConfig:
     if "stall_s" in mgr:
         print("警告：[manager] stall_s 已退役（v2.10.0）——看门狗归 OS "
               "（systemd WatchdogSec / compose restart），此项已忽略")
-    if not cfg.docker_user:
+    if not cfg.docker_user and pwd is not None and hasattr(os, "getuid"):
         # 缺省 = 管理面用户的 uid + 主组 gid（容器内大脑与管理面同用户——
         # /data 落盘属主一致，投信等管理面写入不受 root
         # 属主阻塞）。主组取 passwd 而非 os.getgid()：管理面经 sg/newgrp
-        # 启动时有效组会变，落盘属主要与用户身份一致才稳定
+        # 启动时有效组会变，落盘属主要与用户身份一致才稳定。
+        # 平台护栏：pwd/os.getuid 仅 POSIX 有——全原生 Windows 部署没有，
+        # docker_user 留空 = 容器镜像默认用户（config.py 顶部 import 同护栏）
         try:
             _gid = pwd.getpwuid(os.getuid()).pw_gid
         except Exception:
             _gid = os.getgid()
         cfg.docker_user = f"{os.getuid()}:{_gid}"
+    # 平台兜底：etc/xusi.toml 未显式配置 default_runtime 时，Windows 原生
+    # 部署缺省 win（systemd/docker/bare 都不可用）；POSIX 维持 systemd。
+    if "default_runtime" not in mgr and os.name == "nt":
+        cfg.default_runtime = "win"
     # admin token = [admin].secret（唯一键位）
     admin = raw.get("admin", {})
     if "secret" in admin:

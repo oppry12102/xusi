@@ -9,6 +9,26 @@
 > 交割，见内核 `docs/interconnect.md`）——xusi 不参与、不设公告板。
 > agent 的对外呈现（观察台、自建服务）也是 agent 自家业务，xusi 不参与。
 
+
+## 全原生 Windows 部署（win 运行时）
+
+> 与 winsvc（WSL 管理面经 WMI 跨界托管 Windows agent）互补：win 形态是
+> **管理面本身原生跑在 Windows**——不经 WSL、不经 /mnt/d、不经 systemd/容器。
+
+- **载体**：每 agent 一个分离式 supervisor 循环（`xusi/winctl.py` +
+  `xusi/win_supervisor.py`，CREATE_NO_WINDOW 脱离管理面存活；内核退出 5s 自动
+  重拉 ≈ Restart=always；退出码 78 = 配置错误不空转）。暂停/备份冻结窗 =
+  psutil 进程树挂起；优雅停 = `data/stop.request` 停机旗（不依赖控制台）→
+  预算外杀树；看门狗 = supervisor 每 60s 巡检事实账（session-watchdog 配方）。
+- **前置三件**（doctor 会查）：venv（Python ≥3.11）+ `pip install psutil tzdata`；
+  Git for Windows（XUSEEK_SHELL 落点）；内核解释器缺省 = 管理面 venv python
+  （`[manager] win_python` 可指定）。
+- **常驻自启**：`python -m xusi install` 在 Windows 上注册任务计划 `xusi`
+  （登录自启 serve，动作体 win-serve.ps1）；serve 启动 reconcile 按注册表期望态
+  拉齐 agent——重启自愈链闭环。`xusi uninstall` 移除。
+- **创建**：`python -m xusi create --runtime win ...`（Windows 上 default_runtime
+  缺省即 win）。`remote`（远端 fan-out）依赖 POSIX ssh/sshpass，全原生形态不支持。
+
 ## 三分钟上手
 
 管理面作为 systemd 用户服务常驻（`xusi.service`，开机自启）：
