@@ -121,8 +121,10 @@ def session_stall(home: Path, threshold_s: float) -> tuple[bool, str]:
     llm_subcall 作活动量——停滞超阈 = stalled。睡眠/驻留（无会话）不判；
     账本读不出/时刻坏不判（可盲不可乱）。threshold_s ≤ 0 = 关。
 
-    用途：docker 载体的停滞看门狗（容器 restart 只管进程死，不管活着不动；
-    win/systemd 载体各有 supervisor/stall-timer，不经这里）。"""
+    用途：仅 win_supervisor 内联看门狗（Windows 原生机无 systemd/docker
+    进程级守护可依赖）。管理面 reconcile 不做会话健康判定——长工具调用
+    （跑门 40 分钟、拉镜像数小时）期间 llm_subcall 天然沉默，据此重启
+    容器是误杀；载体死活归各运行时自己的进程级守护。"""
     if threshold_s <= 0:
         return False, ""
     try:

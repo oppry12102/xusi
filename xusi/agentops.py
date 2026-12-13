@@ -1571,18 +1571,10 @@ def reconcile() -> list[dict]:
                     # 单纯比对期望态发现不了）。SIGCONT 幂等，恢复呼吸。
                     rt.kill_signal(unit, "SIGCONT")
                     action = "sigcont-rescue"
-                elif rt in (dockerctl, windockerctl):
-                    # 停滞看门狗（docker 载体专属收口）：容器 restart 只管进程
-                    # 死、不管活着不动——win/systemd 载体各有 supervisor 内联
-                    # 看门狗 / stall timer，不经这里（避免双杀）。判据与
-                    # win_supervisor._stalled 同款（factsdb.session_stall）；
-                    # 阈值复用 win_stall_s（同一台原生机一个口径；0=关）。
-                    stalled, why = factsdb.session_stall(
-                        _home(agent), get_config().win_stall_s)
-                    if stalled:
-                        rt.restart(unit)
-                        action = "stall-bounce"
-                        print(f"[reconcile] {agent['id']}: {why}——容器重拉")
+                # reconcile 不做会话健康判定（曾有的 docker 停滞看门狗已撤）：
+                # llm_subcall 沉默 ≠ 停滞（长工具调用动辄 40 分钟无大脑调用），
+                # 误杀代价 ≫ 漏判代价；载体死活由 docker restart / systemd
+                # Restart / win supervisor 各自兜住，会话健康归内核与智能体。
             elif desired == "paused":
                 if state != "active":
                     _spawn_unit(agent)
