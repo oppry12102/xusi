@@ -49,23 +49,10 @@ etc/*.deprecated.*
 etc/brains.toml.bak-*
 # 运行时日志（serve 进程的 stdout/stderr 重定向落点；每台机器自己的一份）
 serve.log
-# stocksim 运行时：S1 账本与 secrets（600）永不入库；S2 告警日志同
-services/stocksim/data/s1/
-services/stocksim/data/s2/alerts.log
-services/stocksim/data/s2/state.json
-# 运行日志（股票舰队等运行时产物，永不入库）
-services/stocksim/data/*.log
-
 # 评审文档（未跟踪）——别让它挡住 git pull
 docs/kernel-v2.10.33-review-fixes.md
 
-# 容器引擎与试车产物（二进制/快照/日志，机器本地，永不入库）
-var/docker-data/
-var/docker-payload/
-var/*.log
-var/*.txt
-var/*.ps1
-var/*.sh
-var/test-win/
-var/*.json
-var/*.html
+# var/ 整目录 = 机器本地工作区（容器引擎/试车产物/观察脚本/救援留档，永不入库）
+var/
+# 任何 .bak 备份（可能含旧密钥，永不入库）
+etc/*.bak

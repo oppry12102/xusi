@@ -8,7 +8,7 @@
   → start → 孤儿自愈（硬杀 supervisor → reconcile 拉回）→ stop → delete
 
 用法：在 xusi 根目录（D:\\work\\xusi）下：
-    .venv/Scripts/python.exe e2e-win/mgmt-smoke.py
+    .venv/Scripts/python.exe tests/e2e_win_mgmt.py
 前置：psutil + tzdata 已装进管理面 venv、Git Bash 在（run_shell 用）；
 etc/brains.toml 无可用脑时脚本临时注入一条占位脑（收尾时移除）——生命周期
 验证不需要真 key（内核 preflight 只查非空）。
