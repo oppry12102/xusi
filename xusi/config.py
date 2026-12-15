@@ -167,6 +167,19 @@ def load_config() -> XusiConfig:
     if "display_timezone" in mgr:
         cfg.display_timezone = str(mgr["display_timezone"])
     # 三运行时：缺省运行时 + docker 镜像构建参数（详见 dockerctl.py）
+    # docker_* 四键解析（6ebe7a9 重写时连带丢失，2026-12-15 恢复）：不读 =
+    # 内置默认（apt=腾讯内网源、pip=清华）。腾讯源在非腾讯宿主机不可达——
+    # 配置被静默忽略期间，python:3.13-slim 基底换 digest 后新建容器全部
+    # 死于 apt exit 100（缓存命中时无症状，极具迷惑性）。
+    if "docker_pip_index" in mgr:
+        v = str(mgr["docker_pip_index"]).strip()
+        cfg.docker_pip_index = "" if v.lower() in ("none", "null") else v
+    if "docker_apt_mirror" in mgr:
+        cfg.docker_apt_mirror = str(mgr["docker_apt_mirror"]).strip()
+    if "docker_extras" in mgr:
+        cfg.docker_extras = str(mgr["docker_extras"]).strip()
+    if "docker_user" in mgr:
+        cfg.docker_user = str(mgr["docker_user"]).strip()
     if "win_stall_s" in mgr:
         try:
             v = int(mgr["win_stall_s"])
