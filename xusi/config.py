@@ -180,6 +180,18 @@ def load_config() -> XusiConfig:
         cfg.docker_extras = str(mgr["docker_extras"]).strip()
     if "docker_user" in mgr:
         cfg.docker_user = str(mgr["docker_user"]).strip()
+    if not cfg.docker_user and pwd is not None and hasattr(os, "getuid"):
+        # 缺省 = 管理面用户的 uid + 主组 gid（容器内大脑与管理面同用户——
+        # /data 落盘属主一致，投信等管理面写入不受 root 属主阻塞）。
+        # 主组取 passwd 而非 os.getgid()：管理面经 sg/newgrp 启动时有效组会变。
+        # 此归一化块也曾被 6ebe7a9 连带删除——缺失时 compose user="" 落到镜像
+        # 默认 root，实例 data/ 全成 root:600，管理面详情读不出（agent-7055 实案）。
+        # 平台护栏：pwd/os.getuid 仅 POSIX 有；Windows 留空 = 镜像默认用户。
+        try:
+            _gid = pwd.getpwuid(os.getuid()).pw_gid
+        except Exception:
+            _gid = os.getgid()
+        cfg.docker_user = f"{os.getuid()}:{_gid}"
     if "win_stall_s" in mgr:
         try:
             v = int(mgr["win_stall_s"])
