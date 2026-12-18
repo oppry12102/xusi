@@ -11,10 +11,10 @@ manager 与 agent 之间只有**一条写**通道——管理邮箱（内核 v2.
 - 会话索引读磁盘 facts.db 的 session_end 行（sessions）。
 内核 v2.10.12 起观察台移出内核——xusi 不再走 agent HTTP、不签发观察 token。
 
-其余界面全部取消：管理面进程不 import 内核、不反代；创建时只渲染一次出生
-config.toml（此后归 agent 自治）。部署适配器按内核公开契约执行两个动作：
-唯一运行动词 `serve`——首启在单写者锁内物化世界（幂等）；xusi 自己不写
-workspace。
+其余界面全部取消：管理面进程不 import 内核、不反代；创建时写一次
+config.toml 与初始世界文件（playbook/初心.md、workspace/peers.json），此后归
+agent 自治。部署适配器按内核公开契约执行两个动作：唯一运行动词 `serve`；
+xusi 只在创建阶段写初始文件，启动后不再触碰 workspace。
 
 进程与信号不是"通信"——它是管理面不可削减的宿主职责：
 spawn `python3 -m xuseek serve` / stop / SIGSTOP / SIGCONT / 日志。**双运行时**：
@@ -23,12 +23,12 @@ systemdctl.py 或 dockerctl.py（Runtime 协议，函数形状对齐）——其
 代码不感知进程载体。
 
 参数事实源：注册表（etc/agents.json）只记簿记（name/note/roots 快照等）；
-mission/budgets 在创建时渲染进 config.toml 后不再管理，
+mission 在创建时写入 playbook/初心.md、budgets 写入 config.toml 后不再管理，
 改它们走投信让 agent 自己改（内核每轮热重载）。**brains 例外**——
 patch_agent 按密钥池手术式重渲染 [brain] + [brains.*] 段，其余段逐字节
 保留（下次呼吸生效，不重启，见 _rewrite_brain_sections）。
 
-互联是 xuseek 内核自家业务（根智能体 + [[roots]] 出生交割）——xusi 不参与。
+互联是 xuseek 内核自家业务（根智能体 + 地址簿根条目）——xusi 不参与。
 """
 from __future__ import annotations
 
@@ -111,8 +111,8 @@ def gen_id(_name: str = "", taken: set[str] | None = None) -> str:
     名字不进 id（拼音残根/英文词不再产生奇形前缀）；辨识度归别名
     （注册表 name 字段，管理员随时改、可重复，纯显示）。已有 agent 的 id 不动。
 
-    id 是实例的对外身份（id 分配制：出生分配、终身不变——写进出生 config
-    [provision].id，内核物化进地址簿 my_id，互联对账/署名/目录注册全用它，
+    id 是实例的对外身份（id 分配制：出生分配、终身不变——创建时写进
+    workspace/peers.json 的 my_id，互联对账/署名/目录注册全用它，
     见 xuseek2 docs/proposal-id-as-identity.md）；agent- 前缀与实例目录名只是
     本机簿记（运维键，不随 id 换）。
 
@@ -243,9 +243,8 @@ _ROOTS_FIELD_MAX = 512    # address / token 单字段长度上限
 def _validate_roots(roots: list | None) -> list[dict]:
     """校验创建时的根智能体列表，返回规范化条目（非空 address/token、去重保序）。
 
-    内核地板（KERNEL_FLOOR）起 [[roots]] 出生交割恒可用，不再做版本门。
-    创建后接入的路径是投信（内核 docs/interconnect.md：大脑 send_mail
-    向管理员索取地址与 token）。"""
+    创建时直接写入地址簿根条目；创建后接入的路径是投信（大脑用
+    `python3 -m xuseek send` 向管理员索取地址与 token）。"""
     if not roots:
         return []
     if len(roots) > _ROOTS_CAP:
@@ -479,8 +478,8 @@ def create_agent(name: str, mission: str, brain_list: list[str], *,
     source_version：版本号 → 该版本源码解压成实例私有副本（instances/<id>/xuseek/，
     删除时随 home 进 .trash）；缺省 → 版本仓库最新包（每 agent 自带私有副本，
     实例自洽可单独迁移；仓库为空报错，见 _resolve_source_choice）。过创建地板
-    （≥ versions.CREATE_FLOOR）：出生供给须经 config [provision] 由内核物化、
-    守护为纯身体（无观察台）——管理面不往 workspace/ 写任何文件。
+    （≥ versions.CREATE_FLOOR）：守护为纯身体（无观察台）；创建时直接写初始
+    世界文件（初心/地址簿），启动后不再碰 workspace。
 
     id：agent-<4-hex>，起号前两处查重——本机注册表 + 缺省根目录（引路星）在册号
     （根不可达则拒建；见 gen_id）。落下来就是目录名 / 容器名，终身不变。
@@ -488,8 +487,8 @@ def create_agent(name: str, mission: str, brain_list: list[str], *,
     重建场景保住原号（2026-12-05 主人令：股票舰队 17 员 id 不变）；指定后仍走
     同样的两处查重，撞号即拒，不悄悄换号。
 
-    roots（可选）：根目录凭据 [{address, token}]——渲染进出生 config 的
-    [provision.roots]，内核首启物化进地址簿 root 条目（见 _validate_roots）。
+    roots（可选）：根目录凭据 [{address, token}]——创建时直接写进
+    workspace/peers.json 的根条目（见 _validate_roots）。
     不给（None）= 用缺省根 etc/xusi.toml [[default_roots]]（引路星是全舰的根目录，
     四条创建路径一致）；显式给空列表 [] = 不接根（根本身等特例）。
 
@@ -525,14 +524,13 @@ def create_agent(name: str, mission: str, brain_list: list[str], *,
     tz = _validate_timezone(tz_raw) if tz_raw else _system_tz()
     src_ver = _resolve_source_choice((source_version or "").strip())
     # 前置早校验（在持锁/解压之前失败——零副作用）：
-    # ① 创建地板：单一闸门——低于 CREATE_FLOOR 的内核不支持 [provision] 出生
-    #    物化与纯守护身体，新建一律拒绝（升级/恢复另用 KERNEL_FLOOR）
+    # ① 创建地板：单一闸门——低于 CREATE_FLOOR 的内核不支持纯守护身体等
+    #    当代契约，新建一律拒绝（升级/恢复另用 KERNEL_FLOOR）
     # ② 本机 docker 环境可用（daemon + compose 插件；权限不足给可行动提示）
     if not versions.at_least(src_ver, versions.CREATE_FLOOR):
         raise AgentError(
             f"所选内核版本 {src_ver} 过旧——管理面新建已收敛到内核 ≥ "
-            f"{versions.CREATE_FLOOR}（出生供给经 config [provision] 由内核首启物化、"
-            f"身体为纯守护；管理面不再往 workspace/ 写文件）。"
+            f"{versions.CREATE_FLOOR}（身体为纯守护、创建时直接写初始世界文件）。"
             f"请向版本仓库投放新版本包（versions/，见 docs/versions.md）")
     if runtime == "docker":
         dmod = windockerctl if sys.platform == "win32" else dockerctl
@@ -625,15 +623,74 @@ def create_agent(name: str, mission: str, brain_list: list[str], *,
     return get_agent_or_404(agent_id_final)
 
 
+def _write_initial_world(home: Path, mission: str,
+                         instance_id: str, roots: list | None) -> None:
+    """写初始世界文件（文件即真相；创建时一次写，启动后不再碰）。
+
+    - `workspace/playbook/初心.md`：mission 文本（有才写）
+    - `workspace/peers.json`：admin（local:outbox）+ 根条目（按地址去重，首根
+      键 root，其余按 name/root2…）+ 顶层 my_id；权限 0600。
+    """
+    ws = home / "workspace"
+    mission = (mission or "").strip()
+    if mission:
+        pb = ws / "playbook"
+        pb.mkdir(parents=True, exist_ok=True)
+        (pb / "初心.md").write_text(mission + "\n", encoding="utf-8")
+    peers: dict = {"admin": {
+        "address": "local:outbox",
+        "name": "管理员（本机管理面，经 outbox 收信）",
+        "resident": True}}
+    have: set[str] = set()
+    n_extra = 0
+    for r in roots or []:
+        if not isinstance(r, dict):
+            continue
+        addr = str(r.get("address") or "").strip().rstrip("/")
+        tok = str(r.get("token") or "").strip()
+        if not addr or not tok:
+            continue
+        if not (r.get("role") == "root" or r.get("role") is None):
+            continue
+        if addr in have:
+            continue
+        have.add(addr)
+        entry = {"address": addr, "token": tok, "role": "root", "resident": True}
+        name = str(r.get("name") or "").strip()
+        if name:
+            entry["name"] = name
+        for k in ("inbox_address", "inbox_token"):
+            if r.get(k):
+                entry[k] = str(r[k])
+        if "root" not in peers:
+            peers["root"] = entry
+        else:
+            n_extra += 1
+            key = name
+            while not key or key == "root" or key in peers:
+                n_extra += 1
+                key = f"root{n_extra}"
+            peers[key] = entry
+    book: dict = {"peers": peers}
+    iid = str(instance_id or "").strip().lower()
+    if iid:
+        book["my_id"] = iid
+    ws.mkdir(parents=True, exist_ok=True)
+    book_path = ws / "peers.json"
+    tmp = book_path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(book, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(book_path)
+    book_path.chmod(0o600)
+
+
 def _init_workspace(rec: dict, src_ver: str, roots: list | None = None,
                     extra_config: str = "") -> None:
     """在 agent 被注册/拉起之前，把它的 home 准备到位：
 
     - 从版本仓库解压源码到实例私有副本（instances/<id>/xuseek/）
-    - 渲染 config.toml（含所选大脑与 key、出生供给 [provision]）——出生配置，
-      唯一一次。**不往 workspace/ 写任何文件**：使命 / 身份 / 根凭据由内核首启
-      物化（playbook/初心.md、地址簿 peers.json——号与根都在簿里），其余 workspace
-      内容也归内核首启自建
+    - 渲染运行时 config.toml（只含大脑与 key / 时区等）
+    - 直接写初始世界文件：`workspace/playbook/初心.md` 与 `workspace/peers.json`
+      （admin + my_id + 根条目）；内核不读出生配置、不做配置→文件转换
 
     失败抛 AgentError，由 create_agent 的统一 try/except 回滚（home 仍可能存在，
     rollback 把它挪进 .trash）。"""
@@ -642,12 +699,11 @@ def _init_workspace(rec: dict, src_ver: str, roots: list | None = None,
     src = home / versions.SRC_DIR_NAME
     versions.extract(src_ver, src)
     _git_baseline(src, src_ver)
-    brains.write_agent_config(home, rec["mission"], rec["brains"], rec["budgets"],
-                              instance_id=rec["id"].removeprefix("agent-"),  # 短形 4-hex
-                              #（id 本体；agent- 前缀是本机簿记/目录名，不进身份——见
-                              #  xuseek2 docs/proposal-id-as-identity.md）
-                              roots=roots, extra_config=extra_config,
+    brains.write_agent_config(home, rec["brains"], rec["budgets"],
+                              extra_config=extra_config,
                               display_timezone=rec.get("timezone") or None)
+    _write_initial_world(home, rec["mission"],
+                         rec["id"].removeprefix("agent-"), roots)
     # 运行时归 OS/镜像：内核零第三方依赖，不建 venv、不装包、不发现环境。
     # 解释器由部署适配器（systemd/bare/docker）在拉起命令里给。
 

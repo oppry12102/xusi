@@ -63,8 +63,8 @@
 
 ## 前置
 
-   新建另过创建地板 ≥ v2.10.20（`serve` 首启物化；出生供给经
-   config [provision] 由内核物化：新 agent 身体恒为纯守护（内核 v2.10.12 起
+   新建另过创建地板 ≥ v2.10.20（创建时直写初始世界文件；
+   内核 serve 首启只建目录/最小地址簿/种子）：新 agent 身体恒为纯守护（内核 v2.10.12 起
    观察台移出内核），容器不绑端口、不配 healthcheck——就绪由 xusi 读内核落盘事实
    （账本 serve_ready 行）判定；
    进程死由容器 `restart: unless-stopped` 拉起（容器内无 sd_notify 消费者，

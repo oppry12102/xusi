@@ -1,7 +1,7 @@
 # 存量 agent 内核升级实战（admin playbook）
 
 > **2026-12-04 现行（v2.10.20）**：升级 = 换实例内 `xuseek/` 源码副本 → 重启
-> serve（首启幂等补目录/出生供给/种子）。没有 `.venv` 平移/自愈、没有 launcher
+> serve（首启幂等补目录/最小地址簿/种子）。没有 `.venv` 平移/自愈、没有 launcher
 > 执行位、没有 init 前置步；部署适配器只执行 serve。
 > 本文中 venv/launcher 段落为历史记录。
 >

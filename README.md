@@ -64,13 +64,13 @@ python3 -m xusi doctor       # 环境自检
 
 agent 侧的凭证（自建服务、根目录等）全部由 agent 自己管理，xusi 不签不发不撤不碰
 ——那是 xuseek 自家业务。唯一例外：**根目录凭据**（缺省引路星，`etc/xusi.toml`
-的 `[[default_roots]]`）——创建时写进出生 config 的 `[provision.roots]`，内核首启
-物化进 agent 的地址簿；xusi 只是把它写进出生配置的信使。
+的 `[[default_roots]]`）——创建时由 xusi 直接写进 agent 的 `workspace/peers.json`
+地址簿根条目。
 
-**xusi 只写 config.toml，不往 agent 的 workspace/ 写任何文件**（2026-12-02）：使命
-`[provision].mission`、身份号 `[provision].id`、根 `[provision.roots]` 三样全走
-内核已有的首启物化（初心.md / 地址簿 peers.json——身份号与根都在地址簿，不另写
-身份文件）。新建 agent 身体恒为
+**创建时 xusi 写一次性初始世界文件**：使命 → `workspace/playbook/初心.md`，
+身份号与根 → `workspace/peers.json`（身份号只在地址簿，不另写身份文件）；
+`config.toml` 只保留大脑池/时区等运行时配置。启动后 xusi 不再触碰 workspace。
+新建 agent 身体恒为
 **纯守护**（内核 v2.10.12 起观察台移出内核）——事件流、守护状态、会话、Boot、
 邮箱由 xusi 直接读 agent 的落盘文件呈现。
 
@@ -165,9 +165,8 @@ xusi/
   systemd/docker 的**切换 = 停止 → 改参 → 启动**（状态全在实例目录——
   含源码，只换进程载体）；容器镜像 fleet 共享（`xuseek:<version>`）且与实例
   内容解耦，升级内核不重建镜像。
-- **创建地板**：新建只认 xuseek ≥ 2.10.20（`serve` 首启物化；出生供给经
-  config `[provision]` 由内核物化 + 身体纯守护 + 信/铃由内核送达）——更低
-  版本一律拒绝；升级目标仍用旧地板 ≥ 2.7.80。
+- **创建地板**：新建只认 xuseek ≥ 2.10.20（出生文件直写 + 身体纯守护 +
+  信/铃由内核送达）——更低版本一律拒绝；升级目标仍用旧地板 ≥ 2.7.80。
 - **起号查重**：id 由 xusi 起（`agent-<4-hex>`，即目录名 / 容器名），起号前先查
   本机注册表 + 根目录（引路星）在册号；根目录问不到就不起号。
 - **暂停** = SIGSTOP 冻结大脑（它自起的后台服务继续跑；容器模式同语义——

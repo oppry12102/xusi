@@ -1,10 +1,10 @@
-"""出生供给走内核已有功能 + 起号去重 + 观察台/端口退役（2026-12-08 对齐上游）。
+"""出生文件直写 + 起号去重 + 观察台/端口退役。
 
 主人三条：① id 是 xusi 起的，起号前先到引路星查重；② 内核 v2.10.12 起观察台
 移出内核（deploy/console 归部署侧）——管理面不绑观察台端口、compose 恒为纯
 守护，就绪看内核落盘事实（serve_ready）；③ 引路星是根目录，保持一致。
-外加约束：xusi 要充分使用内核已有的功能，不要随便写 workspace 目录——出生
-供给（使命 / 身份 / 根）只写进 config [provision]，由内核首启物化。
+统一出生：config.toml 只放运行时接线性配置；创建时 xusi 直接写初始世界文件
+（workspace/playbook/初心.md、workspace/peers.json）；启动后不再触碰 workspace。
 端口自 v2.10.x 起不再分配（内核不发端口了），本套不再断言 port。
 """
 import contextlib
@@ -73,41 +73,42 @@ class _Resp:
         return False
 
 
-# ── 出生供给：只写 config，[provision] 三样齐 ─────────────────────────────
+# ── 出生：config 只运行时；初始世界文件创建时直写 ──────────────────────
 
-def test_render_provision_full(tmp_path, monkeypatch):
+def test_render_config_runtime_only(tmp_path, monkeypatch):
     monkeypatch.setattr(brains, "_load_pool", lambda: POOL)
     monkeypatch.setattr(brains, "get_config", lambda: _Cfg(tmp_path))
-    text = brains.render_agent_config("盯住一线\n别慌", ["deepseek"],
-                                     instance_id="ab12", roots=[ROOT])
+    text = brains.render_agent_config(["deepseek"])
     cfg = tomllib.loads(text)
-    assert cfg["provision"]["mission"] == "盯住一线\n别慌"
-    assert cfg["provision"]["id"] == "ab12"
-    assert cfg["provision"]["roots"] == [{"address": ROOT["address"], "token": "rt-x",
-                                          "name": "引路星"}]
+    assert "provision" not in cfg
     assert cfg["brain"]["default"] == "deepseek"
-    # 出生配置里不再指「身份卡」（内核 v2.9.117：号只在地址簿 peers.json 的 my_id）
-    assert "我的身份" not in text and "my_id" in text
+    assert "我的身份" not in text
 
 
-def test_render_provision_escapes(tmp_path, monkeypatch):
-    """使命含引号 / 反斜杠 / 换行——逐字往返（TOML 基本字符串 = JSON 转义）。"""
+def test_render_config_never_has_provision(tmp_path, monkeypatch):
     monkeypatch.setattr(brains, "_load_pool", lambda: POOL)
     monkeypatch.setattr(brains, "get_config", lambda: _Cfg(tmp_path))
+    text = brains.render_agent_config(["deepseek"])
+    assert "[provision]" not in text and "mission" not in tomllib.loads(text)
+
+
+def test_initial_world_files(tmp_path):
     weird = '他说："C:\\path"\n第二行\t带制表'
-    cfg = tomllib.loads(brains.render_agent_config(weird, ["deepseek"]))
-    assert cfg["provision"]["mission"] == weird
+    home = tmp_path / "agent-ab12"
+    agentops._write_initial_world(home, weird, "ab12", [ROOT])
+    mission = home / "workspace" / "playbook" / "初心.md"
+    assert mission.read_text(encoding="utf-8") == weird + "\n"
+    book = json.loads((home / "workspace" / "peers.json").read_text(encoding="utf-8"))
+    assert book["my_id"] == "ab12"
+    assert book["peers"]["admin"]["address"] == "local:outbox"
+    assert book["peers"]["root"] == {"address": ROOT["address"], "token": "rt-x",
+                                     "role": "root", "resident": True,
+                                     "name": "引路星"}
+    assert (home / "workspace" / "peers.json").stat().st_mode & 0o777 == 0o600
 
 
-def test_render_no_provision_when_empty(tmp_path, monkeypatch):
-    monkeypatch.setattr(brains, "_load_pool", lambda: POOL)
-    monkeypatch.setattr(brains, "get_config", lambda: _Cfg(tmp_path))
-    text = brains.render_agent_config("", ["deepseek"])
-    assert "[provision]" not in text
-
-
-def test_xusi_never_writes_workspace(tmp_path, monkeypatch):
-    """创建只落 config.toml；workspace/ 一个字节都不写——出生文件归内核物化。"""
+def test_xusi_writes_initial_world_files(tmp_path, monkeypatch):
+    """创建时写 config + 初始世界文件；启动后不再触碰 workspace（无内核出生配置）。"""
     def _extract(ver, d):
         Path(d).mkdir(parents=True, exist_ok=True)
         (Path(d) / "xuseek").mkdir()
@@ -116,15 +117,21 @@ def test_xusi_never_writes_workspace(tmp_path, monkeypatch):
     monkeypatch.setattr(versions, "extract", _extract)
     monkeypatch.setattr(brains, "_load_pool", lambda: POOL)
     monkeypatch.setattr(brains, "get_config", lambda: _Cfg(tmp_path))
-    monkeypatch.setattr(agentops, "get_config", lambda: _Cfg(tmp_path))   # 实例目录落 tmp，别碰真 instances/
+    monkeypatch.setattr(agentops, "get_config", lambda: _Cfg(tmp_path))
     home = _Cfg(tmp_path).instance_home("agent-ab12")
     rec = {"id": "agent-ab12", "mission": "测试使命", "brains": ["deepseek"],
            "budgets": {}, "timezone": "", "runtime": "docker"}
-    agentops._init_workspace(rec, "v2.9.132", [ROOT], "")
+    agentops._init_workspace(rec, "v2.10.44", [ROOT], "")
     cfg = tomllib.loads((home / "config.toml").read_text(encoding="utf-8"))
-    assert cfg["provision"]["id"] == "ab12" and cfg["provision"]["mission"] == "测试使命"
-    assert not (home / "workspace").exists()
-    assert not hasattr(brains, "write_birth_three")          # 直写出生件已退役
+    assert "provision" not in cfg
+    mission = home / "workspace" / "playbook" / "初心.md"
+    assert mission.read_text(encoding="utf-8").strip() == "测试使命"
+    book = json.loads((home / "workspace" / "peers.json").read_text(encoding="utf-8"))
+    assert book["my_id"] == "ab12"
+    assert book["peers"]["root"]["token"] == "rt-x"
+    assert book["peers"]["admin"]["address"] == "local:outbox"
+    assert (home / "workspace" / "peers.json").stat().st_mode & 0o777 == 0o600
+    assert not hasattr(brains, "write_birth_three")          # 旧直写三件套已退役
     assert not hasattr(agentops, "repair_birth")
 
 

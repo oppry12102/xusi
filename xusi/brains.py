@@ -1,8 +1,8 @@
 """主密钥池：etc/brains.toml —— 管理员维护的大脑（LLM 厂商）模板。
 
 创建 agent 时从这里取模板，连同 api_key 直写进 agent 的 config.toml（600）
-——出生配置。此后 config.toml 归 agent 自治：改 mission / 调预算投信让
-agent 自己改（内核每个大循环热重载，无需重启）。**唯一例外**：大脑段——
+——运行时配置。此后 config.toml 归 agent 自治：方向改 playbook/初心.md、
+调预算投信让 agent 自己改（内核每个大循环热重载，无需重启）。**唯一例外**：大脑段——
 改参接口按密钥池手术式重渲染 [brain] + [brains.*] 段（agentops
 _rewrite_brain_sections，下次呼吸生效，不重启），其余段绝不触碰。
 xusi 不读回 config.toml（手术改写是唯一写入口）。
@@ -246,7 +246,7 @@ def render_brain_blocks(chosen: list[str]) -> list[str]:
     """每个所选大脑一个 [brains.<name>] 块（含 note 提示注释、
     api_key/base_url/model、_OPTIONAL_FIELDS 透传，块尾 "" 空行）。
 
-    chosen 已去重保序。render_agent_config（出生配置）与 agentops 的
+    chosen 已去重保序。render_agent_config（运行时配置）与 agentops 的
     改参手术共用这份渲染——两处必须同源。"""
     pool = _load_pool()
     lines: list[str] = []
@@ -280,15 +280,13 @@ def render_brain_blocks(chosen: list[str]) -> list[str]:
 def render_brain_section(chosen: list[str]) -> list[str]:
     """[brain] default 段 + 全部 [brains.*] 块（chosen[0] = default）。
 
-    render_agent_config 与 agentops 改参手术共用——出生配置与手术改写
+    render_agent_config 与 agentops 改参手术共用——运行时配置与手术改写
     必须逐字节同源。"""
     return ["[brain]", f"default = {_q(chosen[0])}", ""] + render_brain_blocks(chosen)
 
 
-def render_agent_config(mission: str, brains: list[str], budgets: dict | None = None,
+def render_agent_config(brains: list[str], budgets: dict | None = None,
                         display_timezone: str | None = None,
-                        instance_id: str = "",
-                        roots: list | None = None,
                         extra_config: str = "") -> str:
     """渲染 agent 的 config.toml 全文（注册表数据 → 配置文件，单向渲染）。
 
@@ -301,12 +299,9 @@ def render_agent_config(mission: str, brains: list[str], budgets: dict | None = 
     限额段恒为 [limits] max_rounds（内核地板起 [agent] 三段已删除，
     max_seconds/max_context_tokens 收到也渲染不进配置）。
 
-    mission / instance_id / roots（出生供给）：渲染进 config 的 [provision] 段——
-    内核首启物化成世界里的文件（使命 → playbook/初心.md；id → 地址簿 my_id；
-    根 → 地址簿根条目，一个根一条；已存在的文件不覆写）。管理面只写
-    config.toml，**不往 workspace/ 写任何文件**（2026-12-02：此前直写初心/身份卡
-    的 write_birth_three 已退役——内核 v2.9.104 起自己会做；v2.9.117 起内核也
-    不再写身份卡：号只在地址簿 peers.json 这一份）。
+    出生信息（方向/身份/根）不在这里：文件即真相，创建时由 `_init_workspace`
+    直接写 `workspace/playbook/初心.md` 与 `workspace/peers.json`（内核不读出生
+    配置、不做配置→文件转换）。config 只保留运行时接线。
 
     extra_config（可选）：管理员手写的自由 TOML（[amem] 等内核可选段
     或未来新段）原样追加到文件末尾——xusi 不必追踪内核每个新配置段。
@@ -334,9 +329,7 @@ def render_agent_config(mission: str, brains: list[str], budgets: dict | None = 
         f'display_timezone = {_q(tz)}',
         "",
     ]
-    # mission / instance_id / roots 自 2026-11-23 起不再渲染：三者是死键
-    # （内核 ≥v2.9.3x 文件即一切，playbook 三件才是事实源），旧内核兼容的
-    # 前提随全舰统一 v2.9.52 终结；存量由管理面 2026-11-23 一次性清偿。
+    # 出生信息不在 config：创建时直接写 workspace 初始文件（见 agentops._init_workspace）。
     lines.extend(render_brain_section(chosen))
     # 预算段：只写管理员显式给的键（0 = 不限），不做推导；缺省不写段，
     # 由内核按自身默认（按大脑窗口自动派生）处理。
@@ -352,37 +345,6 @@ def render_agent_config(mission: str, brains: list[str], budgets: dict | None = 
         if dropped:
             lines.append(f"# 这些键已由内核接管/移除，渲染时忽略：{', '.join(dropped)}")
         lines.append("")
-    # 出生供给段 [provision]：使命 / id / 根凭据——内核首启物化的输入面
-    # （物化后即弃读；文件已存在不覆写）。根凭据不再单独落出生记录文件
-    # （根智能体.json 已退役，v2.9.105 起）。
-    _prov = []
-    _m = (mission or "").strip()
-    if _m:
-        _prov.append(f"mission = {_q(_m)}")
-    _iid = (instance_id or "").strip()
-    if _iid:
-        _prov.append(f"id = {_q(_iid)}")
-    if _prov or roots:
-        lines.append("# [provision] 出生供给段（内核首启物化的输入面：使命 → playbook/初心.md、")
-        lines.append("# id → 地址簿 my_id、根 → 地址簿根条目（一个根一条）；")
-        lines.append("# 已存在的文件不覆写）：")
-        lines.append("[provision]")
-        lines.extend(_prov)
-        lines.append("")
-    if roots:
-        for r in roots:
-            addr = str(r.get("address") or "").rstrip("/")
-            tok = str(r.get("token") or "")
-            if not addr or not tok:
-                continue
-            lines.append("[[provision.roots]]")
-            lines.append(f"address = {_q(addr)}")
-            lines.append(f"token = {_q(tok)}")
-            if r.get("name"):
-                lines.append(f"name = {_q(str(r['name']))}")
-            if r.get("role"):
-                lines.append(f"role = {_q(str(r['role']))}")
-            lines.append("")
     # 附加配置（可选）：管理员自由 TOML 原样追加（逃生舱，见模块 docstring）
     extra = (extra_config or "").strip()
     if extra:
@@ -397,27 +359,21 @@ def render_agent_config(mission: str, brains: list[str], budgets: dict | None = 
     return text
 
 
-def write_agent_config(home: Path, mission: str, brains: list[str],
+def write_agent_config(home: Path, brains: list[str],
                        budgets: dict | None = None,
-                       instance_id: str = "",
-                       roots: list | None = None,
                        extra_config: str = "",
                        display_timezone: str | None = None) -> Path:
     """渲染并写入 <home>/config.toml（chmod 600，含 api_key）。
 
-    只在创建时调用——出生配置，首写即终写；此后该文件归 agent 自治，
-    xusi 不再读回、不再重渲染（大脑段的改参手术除外）。mission / instance_id /
-    roots 渲染进 [provision]（见 render_agent_config）——这是管理面交给新 agent
-    的全部出生供给，不另写 workspace/。"""
-    text = render_agent_config(mission, brains, budgets,
-                               display_timezone=display_timezone,
-                               instance_id=instance_id,
-                               roots=roots, extra_config=extra_config)
+    只在创建时调用——运行时配置，首写即终写；此后该文件归 agent 自治，
+    xusi 不再读回、不再重渲染（大脑段的改参手术除外）。出生文件由
+    `_init_workspace` 直接写入 workspace。"""
+    text = render_agent_config(brains, budgets, display_timezone=display_timezone,
+                               extra_config=extra_config)
     p = home / "config.toml"
     p.write_text(text, encoding="utf-8")
     p.chmod(0o600)
     return p
-
 
 def probe_brain(spec: dict, timeout: float = 60.0) -> dict:
     """连通性实测：GET /models（模型在册？）+ 最小 Responses 调用（内核同款

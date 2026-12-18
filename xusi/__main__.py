@@ -726,7 +726,7 @@ def cmd_create(args) -> int:
     print(f"  name          : {r['name']}")
     print(f"  runtime       : {r['runtime']}")
     print(f"  source        : {r.get('source_version', '')}")
-    print(f"  roots         : {len(r.get('roots') or [])} 个（出生供给 [provision]，内核首启物化）")
+    print(f"  roots         : {len(r.get('roots') or [])} 个（创建时写进地址簿）")
     return 0
 
 
