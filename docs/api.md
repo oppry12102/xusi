@@ -89,8 +89,8 @@ curl -X POST http://SERVER:8601/api/agents \
   必须都在密钥池且已配 key。池条目 = 模型名（厂商段 `models = [...]` 展开为
   每模型一个平级条目，如 deepseek-v4-pro / glm-5.3-flash；不分级）
 - `source_version`：缺省 = 仓库最新版（解压成实例私有副本）；versions/ 是源码唯一
-  事实源，仓库为空时创建报错。**创建地板**：新建只认 ≥ 2.10.20（创建时直写初始
-  世界文件 + 身体纯守护）——更低版本创建即 400；
+  事实源，仓库为空时创建报错。**创建地板**：新建只认 ≥ 2.10.45（内核 `xuseek id` / `xuseek peer add root`
+  写地址簿 + 身体纯守护）——更低版本创建即 400；
   升级目标仍用 ≥ 2.7.80
 - 状态接口里 `source_version` 是注册表簿记（创建/上次 xusi 升级），
   `source_version_observed` 直接读实例内核副本的 `pyproject.toml`——智能体自主
@@ -102,9 +102,9 @@ curl -X POST http://SERVER:8601/api/agents \
 - `budgets`：{max_rounds}——只认 `[limits] max_rounds`（max_seconds 已删除、
   max_context_tokens 由内核按大脑窗口自动派生）
 - `roots`（可选，≤8 条）：根目录凭据 `[{address, token, name?}]`——创建时
-  直接写进 agent 的 `workspace/peers.json` 地址簿 root 条目。
+  由 xusi 调用实例内核的 `xuseek peer add root` 写进地址簿 root 条目。
   **不给（缺省）= `etc/xusi.toml` 的 `[[default_roots]]`（引路星）**；显式 `[]`
-  = 不接根。address/token 须齐备。xusi 只在创建时写初始世界文件（初心/地址簿），
+  = 不接根。address/token 须齐备。xusi 创建时写初心文件并调用内核命令写地址簿，
   启动后不再触碰 workspace。
 - `extra_config`（可选，≤8000 字符）：管理员自由 TOML **原样追加**到出生 config
   末尾（`[amem]` 等内核可选段或未来新段）。落盘前整体 tomllib 校验，

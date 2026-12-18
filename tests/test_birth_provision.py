@@ -92,19 +92,21 @@ def test_render_config_never_has_provision(tmp_path, monkeypatch):
     assert "[provision]" not in text and "mission" not in tomllib.loads(text)
 
 
-def test_initial_world_files(tmp_path):
+def test_initial_world_files(tmp_path, monkeypatch):
     weird = '他说："C:\\path"\n第二行\t带制表'
     home = tmp_path / "agent-ab12"
-    agentops._write_initial_world(home, weird, "ab12", [ROOT])
+    calls = []
+    monkeypatch.setattr(agentops, "_run_kernel_cli",
+                        lambda src, h, argv: calls.append((src, h, list(argv))))
+    agentops._write_initial_world(home, tmp_path / "src", weird, "ab12", [ROOT])
     mission = home / "workspace" / "playbook" / "初心.md"
     assert mission.read_text(encoding="utf-8") == weird + "\n"
-    book = json.loads((home / "workspace" / "peers.json").read_text(encoding="utf-8"))
-    assert book["my_id"] == "ab12"
-    assert book["peers"]["admin"]["address"] == "local:outbox"
-    assert book["peers"]["root"] == {"address": ROOT["address"], "token": "rt-x",
-                                     "role": "root", "resident": True,
-                                     "name": "引路星"}
-    assert (home / "workspace" / "peers.json").stat().st_mode & 0o777 == 0o600
+    assert calls == [
+        (tmp_path / "src", home, ["id", "ab12"]),
+        (tmp_path / "src", home,
+         ["peer", "add", "root", ROOT["address"], "rt-x", "--name", "引路星"]),
+    ]
+    assert not (home / "workspace" / "peers.json").exists()  # peers schema 归内核写
 
 
 def test_xusi_writes_initial_world_files(tmp_path, monkeypatch):
@@ -118,19 +120,20 @@ def test_xusi_writes_initial_world_files(tmp_path, monkeypatch):
     monkeypatch.setattr(brains, "_load_pool", lambda: POOL)
     monkeypatch.setattr(brains, "get_config", lambda: _Cfg(tmp_path))
     monkeypatch.setattr(agentops, "get_config", lambda: _Cfg(tmp_path))
+    calls = []
+    monkeypatch.setattr(agentops, "_run_kernel_cli",
+                        lambda src, h, argv: calls.append(list(argv)))
     home = _Cfg(tmp_path).instance_home("agent-ab12")
     rec = {"id": "agent-ab12", "mission": "测试使命", "brains": ["deepseek"],
            "budgets": {}, "timezone": "", "runtime": "docker"}
-    agentops._init_workspace(rec, "v2.10.44", [ROOT], "")
+    agentops._init_workspace(rec, "v2.10.45", [ROOT], "")
     cfg = tomllib.loads((home / "config.toml").read_text(encoding="utf-8"))
     assert "provision" not in cfg
     mission = home / "workspace" / "playbook" / "初心.md"
     assert mission.read_text(encoding="utf-8").strip() == "测试使命"
-    book = json.loads((home / "workspace" / "peers.json").read_text(encoding="utf-8"))
-    assert book["my_id"] == "ab12"
-    assert book["peers"]["root"]["token"] == "rt-x"
-    assert book["peers"]["admin"]["address"] == "local:outbox"
-    assert (home / "workspace" / "peers.json").stat().st_mode & 0o777 == 0o600
+    assert calls[0] == ["id", "ab12"]
+    assert calls[1] == ["peer", "add", "root", ROOT["address"], "rt-x", "--name", "引路星"]
+    assert not (home / "workspace" / "peers.json").exists()  # 由内核 CLI 独占写入
     assert not hasattr(brains, "write_birth_three")          # 旧直写三件套已退役
     assert not hasattr(agentops, "repair_birth")
 
@@ -148,6 +151,7 @@ def test_instance_kernel_git_baseline(tmp_path, monkeypatch):
     monkeypatch.setattr(brains, "_load_pool", lambda: POOL)
     monkeypatch.setattr(brains, "get_config", lambda: _Cfg(tmp_path))
     monkeypatch.setattr(agentops, "get_config", lambda: _Cfg(tmp_path))
+    monkeypatch.setattr(agentops, "_run_kernel_cli", lambda *a, **k: None)
     home = _Cfg(tmp_path).instance_home("agent-ab12")
     rec = {"id": "agent-ab12", "mission": "测试使命", "brains": ["deepseek"],
            "budgets": {}, "timezone": "", "runtime": "docker"}
@@ -197,7 +201,7 @@ def _mock_create_env(monkeypatch, tmp_path, taken={"beef"}):
     store = {}
     calls = []
     monkeypatch.setattr(agentops, "get_config", lambda: _Cfg(tmp_path))
-    monkeypatch.setattr(agentops, "_resolve_source_choice", lambda v: "v2.10.20")
+    monkeypatch.setattr(agentops, "_resolve_source_choice", lambda v: "v2.10.45")
     monkeypatch.setattr(agentops.dockerctl, "docker_available", lambda: (True, ""))
     monkeypatch.setattr(agentops.registry, "file_lock", contextlib.nullcontext)
     monkeypatch.setattr(agentops.registry, "get_agent", lambda aid: store.get(aid))

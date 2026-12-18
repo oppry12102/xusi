@@ -37,15 +37,12 @@ _LEGACY_SRC_DIR = "xuseek-v2"   # 迁移前存量实例的旧目录名（只读�
 # 镜像构建门禁（详见 docs/kernel-v279-upstream-feedback.md）。
 KERNEL_FLOOR = "2.7.80"
 
-# 创建地板（2026-12-04）：经管理面**新建**的 agent 只支持 ≥ 此版本的内核——
-# v2.10.19 起只有一个运行动词：`serve`/`run` 首启在单写者锁内物化目录/初心/
-# 地址簿/种子（幂等），config.toml 是部署面。部署适配器只执行 serve，不再有
-# init 前置步。出生信息由创建者直接写成世界初始文件（初心/地址簿）
-# ——管理面不往 workspace/ 直写任何东西。v2.10.20 起含注销路径/detach 组/
-# 耳故障可见等评审修复；新建地板 = 2.10.20（v2.10.15–.18 仍要求先 init，且
-# 适配器已不带该步）。
-# 与 KERNEL_FLOOR 分开：升级仍用旧地板。
-CREATE_FLOOR = "2.10.20"
+# 创建地板（2026-12-18）：经管理面**新建**的 agent 只支持 ≥ 2.10.45 的内核——
+# 内核提供 `xuseek id` / `xuseek peer add root` 命令写地址簿（peers schema 归内核）；
+# 创建时写初心文本并调用这些命令，部署适配器只执行 `serve`。2.10.45 起
+# 出生信息不再经 config [provision] 物化。
+# 与 KERNEL_FLOOR 分开：存量升级仍用旧地板。
+CREATE_FLOOR = "2.10.45"
 
 _ZIP_RE = re.compile(r"^(?:xuseek|xuseek2|xuseek-v2)-(?P<v>[A-Za-z0-9][A-Za-z0-9._-]*)\.zip$")
 _VER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")

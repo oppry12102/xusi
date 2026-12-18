@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class RootEntry(BaseModel):
-    """根目录凭据条目（创建时写入地址簿）：address/token 齐备才会
+    """根目录凭据条目（创建时经内核 peer add root 写入地址簿）：address/token 齐备才会
     落进 workspace/peers.json 的 root 条目。"""
     address: str = Field(min_length=1, max_length=512, description="根智能体（目录服务）地址")
     token: str = Field(min_length=1, max_length=512, description="根签发的访问 token（或 env:变量名）")
@@ -22,8 +22,8 @@ class CreateAgentReq(BaseModel):
     budgets: dict | None = Field(None, description="预算 {max_rounds}（只认 [limits] max_rounds；"
                                                 "max_context_tokens 由内核按大脑窗口自动派生）")
     roots: list[RootEntry] | None = Field(None, max_length=8,
-                                          description="根目录凭据（可选）：创建时直接写进 "
-                                                      "workspace/peers.json 地址簿根条目。"
+                                          description="根目录凭据（可选）：创建时调用内核 "
+                                                      "xuseek peer add root 写入地址簿根条目。"
                                                       "不给 = 缺省根 etc/xusi.toml [[default_roots]]"
                                                       "（引路星）；给空列表 [] = 不接根")
     extra_config: str = Field("", max_length=8000,

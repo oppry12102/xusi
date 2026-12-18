@@ -12,8 +12,8 @@ manager 与 agent 之间只有**一条写**通道——管理邮箱（内核 v2.
 内核 v2.10.12 起观察台移出内核——xusi 不再走 agent HTTP、不签发观察 token。
 
 其余界面全部取消：管理面进程不 import 内核、不反代；创建时写一次
-config.toml 与初始世界文件（playbook/初心.md、workspace/peers.json），此后归
-agent 自治。部署适配器按内核公开契约执行两个动作：唯一运行动词 `serve`；
+config.toml 与初始世界（playbook/初心.md；身份/根走内核 `xuseek id` / `xuseek peer add root` 命令），
+此后归 agent 自治。部署适配器按内核公开契约执行两个动作：唯一运行动词 `serve`；
 xusi 只在创建阶段写初始文件，启动后不再触碰 workspace。
 
 进程与信号不是"通信"——它是管理面不可削减的宿主职责：
@@ -487,8 +487,8 @@ def create_agent(name: str, mission: str, brain_list: list[str], *,
     重建场景保住原号（2026-12-05 主人令：股票舰队 17 员 id 不变）；指定后仍走
     同样的两处查重，撞号即拒，不悄悄换号。
 
-    roots（可选）：根目录凭据 [{address, token}]——创建时直接写进
-    workspace/peers.json 的根条目（见 _validate_roots）。
+    roots（可选）：根目录凭据 [{address, token}]——创建时调用实例内核
+    `xuseek peer add root` 写入地址簿根条目（见 _validate_roots）。
     不给（None）= 用缺省根 etc/xusi.toml [[default_roots]]（引路星是全舰的根目录，
     四条创建路径一致）；显式给空列表 [] = 不接根（根本身等特例）。
 
@@ -530,7 +530,7 @@ def create_agent(name: str, mission: str, brain_list: list[str], *,
     if not versions.at_least(src_ver, versions.CREATE_FLOOR):
         raise AgentError(
             f"所选内核版本 {src_ver} 过旧——管理面新建已收敛到内核 ≥ "
-            f"{versions.CREATE_FLOOR}（身体为纯守护、创建时直接写初始世界文件）。"
+            f"{versions.CREATE_FLOOR}（内核需支持 `xuseek id` / `xuseek peer add root` 命令与初始世界文件契约）。"
             f"请向版本仓库投放新版本包（versions/，见 docs/versions.md）")
     if runtime == "docker":
         dmod = windockerctl if sys.platform == "win32" else dockerctl
@@ -623,64 +623,64 @@ def create_agent(name: str, mission: str, brain_list: list[str], *,
     return get_agent_or_404(agent_id_final)
 
 
-def _write_initial_world(home: Path, mission: str,
-                         instance_id: str, roots: list | None) -> None:
-    """写初始世界文件（文件即真相；创建时一次写，启动后不再碰）。
+def _run_kernel_cli(src: Path, home: Path, argv: list[str]) -> None:
+    """在实例内核副本上执行只读/写入命令（`xuseek id` / `xuseek peer add root`）——schema 留在内核。"""
+    env = dict(os.environ)
+    old_pp = env.get("PYTHONPATH")
+    env["PYTHONPATH"] = str(src) + (os.pathsep + old_pp if old_pp else "")
+    cp = subprocess.run(
+        [sys.executable, "-m", "xuseek", "--home", str(home), *argv],
+        cwd=str(src), env=env, capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=60)
+    if cp.returncode != 0:
+        msg = (cp.stderr or cp.stdout or "").strip()[:300]
+        raise AgentError(
+            f"内核初始化失败（xuseek {' '.join(argv[:2])} rc={cp.returncode}）：{msg}")
 
-    - `workspace/playbook/初心.md`：mission 文本（有才写）
-    - `workspace/peers.json`：admin（local:outbox）+ 根条目（按地址去重，首根
-      键 root，其余按 name/root2…）+ 顶层 my_id；权限 0600。
+
+def _write_initial_world(home: Path, src: Path, mission: str,
+                         instance_id: str, roots: list | None) -> None:
+    """写初始世界：初心.md 直接写文本；身份/根走内核命令（内核独占 peers schema）。
+
+    - `workspace/playbook/初心.md` ← mission
+    - `xuseek id <id>` → 最小地址簿 + my_id
+    - 每个根 → `xuseek peer add <key> <address> <token> [--name …]`（首根 key=root）
     """
-    ws = home / "workspace"
     mission = (mission or "").strip()
     if mission:
-        pb = ws / "playbook"
+        pb = home / "workspace" / "playbook"
         pb.mkdir(parents=True, exist_ok=True)
         (pb / "初心.md").write_text(mission + "\n", encoding="utf-8")
-    peers: dict = {"admin": {
-        "address": "local:outbox",
-        "name": "管理员（本机管理面，经 outbox 收信）",
-        "resident": True}}
-    have: set[str] = set()
-    n_extra = 0
+    iid = str(instance_id or "").strip().lower()
+    if iid:
+        _run_kernel_cli(src, home, ["id", iid])
+    used: set[str] = set()
     for r in roots or []:
         if not isinstance(r, dict):
             continue
-        addr = str(r.get("address") or "").strip().rstrip("/")
+        addr = str(r.get("address") or "").strip()
         tok = str(r.get("token") or "").strip()
         if not addr or not tok:
             continue
-        if not (r.get("role") == "root" or r.get("role") is None):
-            continue
-        if addr in have:
-            continue
-        have.add(addr)
-        entry = {"address": addr, "token": tok, "role": "root", "resident": True}
         name = str(r.get("name") or "").strip()
-        if name:
-            entry["name"] = name
-        for k in ("inbox_address", "inbox_token"):
-            if r.get(k):
-                entry[k] = str(r[k])
-        if "root" not in peers:
-            peers["root"] = entry
-        else:
-            n_extra += 1
+        if "root" not in used:
+            key = "root"
+        elif name and name != "root" and name not in used:
             key = name
-            while not key or key == "root" or key in peers:
-                n_extra += 1
-                key = f"root{n_extra}"
-            peers[key] = entry
-    book: dict = {"peers": peers}
-    iid = str(instance_id or "").strip().lower()
-    if iid:
-        book["my_id"] = iid
-    ws.mkdir(parents=True, exist_ok=True)
-    book_path = ws / "peers.json"
-    tmp = book_path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(book, ensure_ascii=False, indent=1), encoding="utf-8")
-    tmp.replace(book_path)
-    book_path.chmod(0o600)
+        else:
+            n = 2
+            while f"root{n}" in used:
+                n += 1
+            key = f"root{n}"
+        used.add(key)
+        argv = ["peer", "add", key, addr, tok]
+        if name:
+            argv.extend(["--name", name])
+        if r.get("inbox_address"):
+            argv.extend(["--inbox-address", str(r["inbox_address"])])
+        if r.get("inbox_token"):
+            argv.extend(["--inbox-token", str(r["inbox_token"])])
+        _run_kernel_cli(src, home, argv)
 
 
 def _init_workspace(rec: dict, src_ver: str, roots: list | None = None,
@@ -689,8 +689,8 @@ def _init_workspace(rec: dict, src_ver: str, roots: list | None = None,
 
     - 从版本仓库解压源码到实例私有副本（instances/<id>/xuseek/）
     - 渲染运行时 config.toml（只含大脑与 key / 时区等）
-    - 直接写初始世界文件：`workspace/playbook/初心.md` 与 `workspace/peers.json`
-      （admin + my_id + 根条目）；内核不读出生配置、不做配置→文件转换
+    - 初始世界：使命直写 `workspace/playbook/初心.md`；身份/根调用实例内核
+      `xuseek id` / `xuseek peer add root` 写入地址簿（peers schema 归内核）
 
     失败抛 AgentError，由 create_agent 的统一 try/except 回滚（home 仍可能存在，
     rollback 把它挪进 .trash）。"""
@@ -702,7 +702,7 @@ def _init_workspace(rec: dict, src_ver: str, roots: list | None = None,
     brains.write_agent_config(home, rec["brains"], rec["budgets"],
                               extra_config=extra_config,
                               display_timezone=rec.get("timezone") or None)
-    _write_initial_world(home, rec["mission"],
+    _write_initial_world(home, src, rec["mission"],
                          rec["id"].removeprefix("agent-"), roots)
     # 运行时归 OS/镜像：内核零第三方依赖，不建 venv、不装包、不发现环境。
     # 解释器由部署适配器（systemd/bare/docker）在拉起命令里给。
