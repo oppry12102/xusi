@@ -1341,8 +1341,16 @@ function eventsHtml(evs) {
     const k = e.event || e.kind || "ev";
     let body = "";
     if (k === "llm_response") {
-      body = `${esc(e.brain || "")} 第${esc(String(e.round ?? "?"))}轮 · ${esc(String(e.elapsed_s ?? "–"))}s · ¥${esc(String(e.round_cost_cny ?? 0))} · ctx ${esc(String(e.context_tokens ?? "–"))} tok<br>` +
-             `<span style="color:var(--sub)">${esc((e.content || "").slice(0, 160))}${(e.content || "").length > 160 ? "…" : ""}</span>`;
+      const bits = [];
+      if (e.brain) bits.push(esc(e.brain));
+      if (e.round !== undefined && e.round !== null) bits.push(`第${esc(String(e.round))}轮`);
+      if (e.elapsed_s !== undefined && e.elapsed_s !== null) bits.push(`${esc(String(e.elapsed_s))}s`);
+      if (e.round_cost_cny !== undefined && e.round_cost_cny !== null) bits.push(`¥${esc(String(e.round_cost_cny))}`);
+      if (e.context_tokens !== undefined && e.context_tokens !== null) bits.push(`ctx ${esc(String(e.context_tokens))} tok`);
+      if (e.status && e.status !== "completed") bits.push(esc(String(e.status)));
+      const content = e.content || (e.error ? String(e.error) : "");
+      body = bits.join(" · ") +
+             (content ? `<br><span style="color:var(--sub)">${esc(content.slice(0, 160))}${content.length > 160 ? "…" : ""}</span>` : "");
     } else if (k === "llm_request") {
       body = `<span style="color:var(--sub)">第${esc(String(e.round ?? "?"))}轮 · 请求大脑…</span>`;
     } else if (k === "tool_exec") {
@@ -1350,11 +1358,15 @@ function eventsHtml(evs) {
              `<span style="color:var(--sub)">${esc(String(e.preview || "").slice(0, 110))}</span>`;
     } else if (k === "session_start") {
       body = `<span style="color:var(--sub)">会话开始 ${esc(e.session_id || "")}</span>`;
+    } else if (k === "session_end") {
+      body = `<span style="color:var(--sub)">${esc(e.stop_reason || "会话结束")}${e.rounds !== undefined ? ` · ${esc(String(e.rounds))} 轮` : ""}</span>`;
+    } else if (k === "mail" || k === "outbox") {
+      body = `<span style="color:var(--sub)">${esc(e.from || e.sender || e.to || "")}：${esc(String(e.text || "").slice(0, 160))}</span>`;
     } else {
       body = esc(JSON.stringify(e).slice(0, 200));
     }
     return `<div class="ev"><span class="t">${fmtT(t)} · ${esc(k)}</span><br>${body}</div>`;
-  }).join("") || "<p>（事件流为空：agent 刚启动，或进程重启过——事件仅存于内存）</p>";
+  }).join("") || "<p>（事件流为空：尚无事件或事实）</p>";
 }
 
 async function loadDetail(forceRefresh = false, tabSwitched = false) {
@@ -1639,8 +1651,8 @@ async function _renderToolsTabRaw(id) {
   setPane(
 `
     <p class="hint" style="color:var(--sub)">工具与技能（自注册的技能也是一等工具）的调用统计。
-    数据来自事件流：仅存于 agent 进程内存，<b>进程重启后清零</b>；此处回看最近 500 条事件，
-    覆盖 ${started} 口呼吸 / ${llmRounds} 轮 LLM 调用。</p>
+    数据来自事件流（旧内核事件仅存于进程内存、重启清零；新内核由 facts.db 最近事实推导）；
+    此处回看最近 500 条事件，覆盖 ${started} 口呼吸 / ${llmRounds} 轮 LLM 调用。</p>
     ${rows.length ? `<table class="jt"><thead><tr><th>工具</th><th>调用</th><th>失败</th><th>超时</th><th>最近调用</th></tr></thead>
       <tbody>${rows.map(([t, s]) => `<tr>
         <td class="mono">${esc(t)}</td>

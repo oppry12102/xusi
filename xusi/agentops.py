@@ -7,7 +7,8 @@ manager 与 agent 之间只有**一条写**通道——管理邮箱（内核 v2.
 - 收信：读同一账本的 outbox 行（内核 send_mail 工具写，sender=brain）。
 
 只读观察一律读盘（详情页事件流/工具统计/会话 banner 用；agent 停机也能读）：
-- events：data/events.jsonl 尾部；status：data/ + 事实账推导（observe，见下）；
+- events：旧内核读 data/events.jsonl 尾部；新内核（无 events 模块）从 facts.db 最近事实推导；
+  status：data/ + 事实账推导（observe，见下）；
 - 会话索引读磁盘 facts.db 的 session_end 行（sessions）。
 内核 v2.10.12 起观察台移出内核——xusi 不再走 agent HTTP、不签发观察 token。
 
@@ -1345,6 +1346,41 @@ def observe(agent_id: str, what: str, limit: int = 80) -> Any:
     return _observe_files(agent, what, limit)
 
 
+def _events_from_facts(home: Path, n: int) -> list[dict]:
+    """新内核事件流：从 facts.db 最近 n 条事实推导（时间序，旧→新）。
+
+    v2.10.45 起内核事件流退役，facts.db 成为唯一事实源；为观察面保留事件流：
+    llm_subcall → llm_response（brain/model/status/耗时/上下文 tokens），
+    其余事实按 type 直接作为 event。坏行已在 factsdb._row 单点兜底。"""
+    out: list[dict] = []
+    for row in factsdb.tail(home, None, n):
+        if not isinstance(row, dict):
+            continue
+        typ = str(row.get("type") or "")
+        at = row.get("at") or ""
+        if typ == "llm_subcall":
+            usage = row.get("usage") if isinstance(row.get("usage"), dict) else {}
+            ev: dict[str, Any] = {
+                "event": "llm_response",
+                "at": at,
+                "brain": row.get("brain") or "",
+                "model": row.get("model") or "",
+                "pool": row.get("pool") or "",
+                "status": row.get("status") or "",
+                "elapsed_s": round(float(row.get("duration_ms") or 0) / 1000.0, 2),
+                "context_tokens": usage.get("input_tokens") or 0,
+                "usage": usage,
+            }
+            if row.get("error"):
+                ev["error"] = str(row.get("error"))
+        else:
+            ev = {k: v for k, v in row.items() if k not in ("n", "type")}
+            ev["event"] = typ
+            ev.setdefault("at", at)
+        out.append(ev)
+    return out
+
+
 def _events_tail(path: Path, n: int) -> list[dict]:
     """events.jsonl 尾部 n 行——与内核 events.recent 同一读法：按块反向读文件尾
     （不全量读），窗口外首行可能是半行（丢弃），坏行跳过。"""
@@ -1426,7 +1462,11 @@ def _observe_files(agent: dict, what: str, limit: int) -> Any:
     """观察通道：直接读实例落盘文件（events.jsonl / data / 事实账）。"""
     home = _home(agent)
     if what == "events":
-        return _events_tail(home / "data" / "events.jsonl", limit)
+        # 旧内核还有 events 模块：维持原 events.jsonl 读法（含工具事件）；
+        # 新内核已删事件模块：从 facts.db 推导，保持详情页事件流可用。
+        if (versions.kernel_dir(home) / "xuseek" / "events.py").is_file():
+            return _events_tail(home / "data" / "events.jsonl", limit)
+        return _events_from_facts(home, limit)
 
     def _info(p: Path) -> dict:
         try:

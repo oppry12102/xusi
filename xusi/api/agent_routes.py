@@ -137,7 +137,7 @@ async def api_agent_logs(limit: int = 200, pair: tuple = Depends(require_agent))
 
 @router.get("/api/agents/{agent_id}/events")
 async def api_agent_events(limit: int = 80, pair: tuple = Depends(require_agent)) -> JSONResponse:
-    """事件流：读实例落盘 data/events.jsonl 尾部（内核观察窗；停机也能读）。
+    """事件流：旧内核读 data/events.jsonl，新内核从 facts.db 事实推导（停机也能读）。
     内核 v2.10.12 起观察台移出内核，不再走 agent HTTP。"""
     agent, _rec = pair
     return JSONResponse({"id": agent["id"], "events": await asyncio.to_thread(
