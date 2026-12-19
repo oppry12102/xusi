@@ -1513,10 +1513,29 @@ def sessions(agent_id: str, limit: int = 30) -> dict:
 _SESSION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 
+def _final_text_from_messages(messages) -> str:
+    """从存档 messages 取最后一条 assistant message 的正文（展示派生）。"""
+    for m in reversed(messages if isinstance(messages, list) else []):
+        if not isinstance(m, dict) or m.get("type") != "message":
+            continue
+        parts: list[str] = []
+        for seg in m.get("content") or []:
+            if not isinstance(seg, dict):
+                continue
+            if seg.get("type") == "output_text":
+                parts.append(str(seg.get("text") or ""))
+            elif seg.get("type") == "refusal":
+                parts.append(str(seg.get("refusal") or ""))
+        text = "".join(parts)
+        if text:
+            return text
+    return ""
+
+
 def session_detail(agent_id: str, session_id: str) -> dict:
     """单口呼吸的完整总结：读 data/sessions/<id>.json 存档的 result 段
-    （session_end 索引已瘦身——final_summary/tokens/成本/时长全归存档）。
-    纯磁盘读取，agent 停机也能看；不返回 messages（体积大且详情页只画总结）。
+    （session_end 索引已瘦身——tokens/成本/时长归存档；旧档有 final_summary，
+    新档由 messages 派生展示）。纯磁盘读取，agent 停机也能看；不返回 messages。
 
     存档缺失（大脑清理过/会话中途崩溃未及落盘）→ AgentError 可读文案。"""
     agent = get_agent_or_404(agent_id)
@@ -1532,7 +1551,10 @@ def session_detail(agent_id: str, session_id: str) -> dict:
         raise AgentError(f"会话存档损坏（不是合法 JSON）：{sid}")
     if not isinstance(data, dict) or not isinstance(data.get("result"), dict):
         raise AgentError(f"会话存档结构异常（缺 result 段）：{sid}")
-    return {"id": agent_id, "session_id": sid, "result": data["result"]}
+    res = dict(data["result"])
+    if "final_summary" not in res:
+        res["final_summary"] = _final_text_from_messages(data.get("messages"))
+    return {"id": agent_id, "session_id": sid, "result": res}
 
 
 _BOOT_CAP = 64_000   # Boot tab 展示封顶（超出截断打标；内核注入硬截 32k，展示墙放宽一档）
