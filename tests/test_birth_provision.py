@@ -453,3 +453,26 @@ def test_restart_rerenders_params(tmp_path, monkeypatch):
                         lambda unit: calls.append(("BAD systemdctl.restart", unit)))
     assert agentops.restart("agent-ab12")["action"] == "restart"
     assert calls == [("notify", "重启"), ("respawn", "docker")]
+
+
+def test_daemon_status_reads_continuation(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    monkeypatch.setattr(agentops, "_home", lambda a: tmp_path)
+    (tmp_path / "data").mkdir()
+    # 新内核：continuation wake_at=None 且 action=run → parked
+    factsdb.append(tmp_path, "session_end", session_id="c1",
+                   continuation={"action": "run", "wake_at": None,
+                                 "wake_on": [{"type": "mail", "from": "admin"}]})
+    st = agentops._daemon_block(tmp_path)
+    assert st["state"] == "parked" and st["next_wake_at"] is None
+    # 新内核：continuation 定时 → sleeping + wake_at 格式化
+    factsdb.append(tmp_path, "session_end", session_id="c2",
+                   continuation={"action": "run", "wake_at": 1796000000.0,
+                                 "wake_on": [{}]})
+    st = agentops._daemon_block(tmp_path)
+    assert st["state"] == "sleeping"
+    assert st["next_wake_at"] == datetime.fromtimestamp(
+        1796000000.0, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # 旧内核字段：无 continuation 时仍按 stop_requested 兼容
+    factsdb.append(tmp_path, "session_end", session_id="c3", stop_requested=True)
+    assert agentops._daemon_block(tmp_path)["state"] == "parked"

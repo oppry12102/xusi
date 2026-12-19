@@ -1407,11 +1407,18 @@ def _events_tail(path: Path, n: int) -> list[dict]:
 
 
 def _wake_at(row: dict) -> str | None:
-    """唤醒点 = 收尾时刻 + 显式请求的睡眠（没表态 = 内核默认节律 600s）。与内核
-    api._wake_at 同一规则。"""
+    """唤醒点：有 continuation 读其 wake_at（None=不定时）；无 continuation 按旧
+    requested_sleep_seconds / 默认节律 600s。与内核 api._wake_at 同一规则。"""
     try:
         base = datetime.strptime(str(row.get("at")), "%Y-%m-%dT%H:%M:%SZ").replace(
             tzinfo=timezone.utc)
+        cont = row.get("continuation")
+        if isinstance(cont, dict):
+            wake = cont.get("wake_at")
+            if wake is None:
+                return None
+            return datetime.fromtimestamp(float(wake), tz=timezone.utc).strftime(
+                "%Y-%m-%dT%H:%M:%SZ")
         gap = row.get("requested_sleep_seconds")
         return (base + timedelta(seconds=600.0 if gap is None else float(gap))
                 ).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -1447,7 +1454,14 @@ def _daemon_block(home: Path) -> dict:
             out["current_session"] = start.get("session_id")
             return out
     last = (factsdb.tail(home, "session_end", 1) or [{}])[-1]
-    if last.get("stop_requested"):
+    cont = last.get("continuation")
+    if isinstance(cont, dict):
+        if cont.get("action") == "run" and cont.get("wake_at") is None:
+            out["state"] = "parked"
+        else:
+            out["state"] = "sleeping"
+            out["next_wake_at"] = _wake_at(last)
+    elif last.get("stop_requested"):
         out["state"] = "parked"
     else:
         out["state"] = "sleeping"

@@ -1613,7 +1613,6 @@ async function sessToggle(el) {
       x.requested_sleep_seconds != null ? `请求休眠 ${x.requested_sleep_seconds}s` : "",
       x.carry_context ? "携带上下文" : "",
       `时长 ${durTxt}`,
-      `成本 ¥${(+x.total_cost_cny || 0).toFixed(2)}`,
     ].filter(Boolean).map(v => `<span class="chip">${esc(v)}</span>`).join("");
     const span = (x.started_at && x.ended_at)
       ? `<span class="chip mono">${fmtT(x.started_at)} → ${fmtT(x.ended_at)}</span>` : "";
