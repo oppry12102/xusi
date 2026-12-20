@@ -1346,39 +1346,546 @@ def observe(agent_id: str, what: str, limit: int = 80) -> Any:
     return _observe_files(agent, what, limit)
 
 
-def _events_from_facts(home: Path, n: int) -> list[dict]:
-    """新内核事件流：从 facts.db 最近 n 条事实推导（时间序，旧→新）。
+_EVENT_TEXT_MAX = 2000      # 事件里正文/预览字段上限（字符）——观察面不搬运 MB 级原文
+_EVENT_ARGS_MAX = 2000      # 工具参数展示上限
 
-    v2.10.45 起内核事件流退役，facts.db 成为唯一事实源；为观察面保留事件流：
-    llm_subcall → llm_response（brain/model/status/耗时/上下文 tokens），
-    其余事实按 type 直接作为 event。坏行已在 factsdb._row 单点兜底。"""
-    out: list[dict] = []
-    for row in factsdb.tail(home, None, n):
-        if not isinstance(row, dict):
+
+def _ev_epoch(s: Any) -> float | None:
+    try:
+        return datetime.fromisoformat(str(s).replace("Z", "+00:00")).timestamp()
+    except Exception:
+        return None
+
+
+def _ev_iso(epoch: float) -> str:
+    return datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _ev_clip(v: Any, cap: int = _EVENT_TEXT_MAX) -> str:
+    s = "" if v is None else (v if isinstance(v, str) else str(v))
+    return s if len(s) <= cap else s[:cap] + "…"
+
+
+def _ev_tokens(usage: Any) -> dict[str, int | None]:
+    u = usage if isinstance(usage, dict) else {}
+
+    def _int(v: Any) -> int | None:
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            return int(v)
+        return None
+
+    ind = u.get("input_tokens_details") if isinstance(u.get("input_tokens_details"), dict) else {}
+    outd = u.get("output_tokens_details") if isinstance(u.get("output_tokens_details"), dict) else {}
+    return {"input": _int(u.get("input_tokens")),
+            "output": _int(u.get("output_tokens")),
+            "cached": _int(ind.get("cached_tokens")),
+            "reasoning": _int(outd.get("reasoning_tokens"))}
+
+
+def _ev_user_text(msg: dict) -> str:
+    c = msg.get("content")
+    if isinstance(c, str):
+        return c
+    if isinstance(c, list):
+        parts: list[str] = []
+        for seg in c:
+            if isinstance(seg, dict) and isinstance(seg.get("text"), str):
+                parts.append(seg["text"])
+            elif isinstance(seg, str):
+                parts.append(seg)
+        return "\n".join(parts)
+    return "" if c is None else str(c)
+
+
+def _ev_assistant_text(item: dict) -> str:
+    c = item.get("content")
+    if isinstance(c, str):
+        return c
+    parts: list[str] = []
+    for seg in c or []:
+        if not isinstance(seg, dict):
             continue
-        typ = str(row.get("type") or "")
-        at = row.get("at") or ""
-        if typ == "llm_subcall":
-            usage = row.get("usage") if isinstance(row.get("usage"), dict) else {}
-            ev: dict[str, Any] = {
-                "event": "llm_response",
-                "at": at,
-                "brain": row.get("brain") or "",
-                "model": row.get("model") or "",
-                "pool": row.get("pool") or "",
-                "status": row.get("status") or "",
-                "elapsed_s": round(float(row.get("duration_ms") or 0) / 1000.0, 2),
-                "context_tokens": usage.get("input_tokens") or 0,
-                "usage": usage,
-            }
-            if row.get("error"):
-                ev["error"] = str(row.get("error"))
+        if seg.get("type") == "output_text":
+            parts.append(str(seg.get("text") or ""))
+        elif seg.get("type") == "refusal":
+            parts.append(str(seg.get("refusal") or ""))
+        elif seg.get("type") == "text":
+            parts.append(str(seg.get("text") or ""))
+    return "".join(parts)
+
+
+def _ev_reasoning_text(item: dict) -> str:
+    parts: list[str] = []
+    for seg in item.get("content") or []:
+        if isinstance(seg, dict):
+            t = seg.get("text") if isinstance(seg.get("text"), str) else (
+                seg.get("summary_text") if isinstance(seg.get("summary_text"), str) else "")
+            if t.strip():
+                parts.append(t)
+        elif isinstance(seg, str) and seg.strip():
+            parts.append(seg)
+    for seg in item.get("summary") or []:
+        if isinstance(seg, dict):
+            t = seg.get("text") or seg.get("summary_text")
+            if isinstance(t, str) and t.strip():
+                parts.append(t)
+        elif isinstance(seg, str) and seg.strip():
+            parts.append(seg)
+    return "\n".join(parts)
+
+
+def _ev_split_blocks(messages: list) -> tuple[list[dict], dict]:
+    """会话 messages → 块序列：每块 = [中途投递 user 消息…] + [模型产出项…] + [工具结果项…]。
+    同时返回全量 function_call_output 的 {call_id: item} 索引。"""
+    items = list(messages or [])
+    while items and isinstance(items[0], dict) and items[0].get("role") == "system":
+        items.pop(0)
+    outs: dict = {}
+    for it in items:
+        if isinstance(it, dict) and it.get("type") == "function_call_output":
+            cid = it.get("call_id")
+            if cid is not None:
+                outs[cid] = it
+    blocks: list[dict] = []
+    cur: dict = {"users": [], "model": [], "outputs": []}
+
+    def flush() -> None:
+        nonlocal cur
+        if cur["users"] or cur["model"] or cur["outputs"]:
+            blocks.append(cur)
+        cur = {"users": [], "model": [], "outputs": []}
+
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        if it.get("role") == "user":
+            flush()
+            cur["users"].append(it)
+        elif it.get("type") == "function_call_output":
+            cur["outputs"].append(it)
         else:
-            ev = {k: v for k, v in row.items() if k not in ("n", "type")}
+            if cur["outputs"]:
+                flush()
+            cur["model"].append(it)
+    flush()
+    return blocks, outs
+
+
+def _ev_block_parts(block: dict) -> tuple[str, str, list[dict]]:
+    texts: list[str] = []
+    reasons: list[str] = []
+    fcs: list[dict] = []
+    for it in block.get("model") or []:
+        if not isinstance(it, dict):
+            continue
+        typ = it.get("type")
+        if typ == "message" or (not typ and it.get("role") == "assistant"):
+            s = _ev_assistant_text(it)
+            if s.strip():
+                texts.append(s)
+        elif typ == "reasoning":
+            r = _ev_reasoning_text(it)
+            if r.strip():
+                reasons.append(r)
+        elif typ == "function_call":
+            fcs.append(it)
+    return "\n".join(texts), "\n".join(reasons), fcs
+
+
+def _ev_tool_event(fc_item: dict, outs: dict, *, at: str, sid: str,
+                   rnd: int | None) -> dict:
+    """一个 function_call → 事件：tool_exec / tool_error / tool_timeout + 参数/结果预览。"""
+    name = str(fc_item.get("name") or "?")
+    raw_args = fc_item.get("arguments")
+    if isinstance(raw_args, str):
+        args = raw_args
+    else:
+        try:
+            args = json.dumps(raw_args, ensure_ascii=False)
+        except Exception:
+            args = str(raw_args)
+    call_id = fc_item.get("call_id")
+    out_item = outs.get(call_id) if call_id is not None else None
+    raw_out = out_item.get("output") if isinstance(out_item, dict) else None
+    if isinstance(raw_out, (dict, list)):
+        try:
+            raw_out = json.dumps(raw_out, ensure_ascii=False)
+        except Exception:
+            raw_out = str(raw_out)
+    parsed = None
+    if isinstance(raw_out, str) and raw_out.strip():
+        try:
+            parsed = json.loads(raw_out)
+        except Exception:
+            parsed = None
+    ev_type = "tool_exec"
+    extra: dict[str, Any] = {}
+    preview = ""
+    if isinstance(parsed, dict):
+        if parsed.get("timed_out") is True:
+            ev_type = "tool_timeout"
+        elif "traceback" in parsed or (
+                "error" in parsed
+                and not any(k in parsed for k in ("ok", "__end_session__", "exit_code"))):
+            ev_type = "tool_error"
+        out_txt = parsed.get("output")
+        err_txt = parsed.get("error")
+        if isinstance(out_txt, str) and out_txt:
+            preview = out_txt
+        elif isinstance(out_txt, str) and not err_txt:
+            preview = out_txt
+        elif isinstance(parsed.get("stdout"), str) and parsed.get("stdout"):
+            preview = parsed["stdout"]
+        elif isinstance(err_txt, str):
+            preview = err_txt
+        else:
+            preview = raw_out if isinstance(raw_out, str) else ""
+        for k in ("ok", "exit_code", "timed_out", "error"):
+            if k in parsed:
+                val = parsed[k]
+                extra[k] = _ev_clip(val, 500) if isinstance(val, str) else val
+        if isinstance(parsed.get("output_file"), str):
+            extra["output_file"] = _ev_clip(parsed["output_file"], 300)
+        for k in ("action", "wake_after_s", "wake_on", "restart"):
+            if k in parsed:
+                extra[k] = parsed[k]
+    else:
+        preview = raw_out if isinstance(raw_out, str) else ""
+        if out_item is None:
+            extra["pending"] = True
+    ev: dict[str, Any] = {
+        "event": ev_type, "at": at, "tool": name,
+        "args": _ev_clip(args, _EVENT_ARGS_MAX),
+        "preview": _ev_clip(preview),
+        "preview_chars": len(preview),
+        "call_id": call_id,
+        "session_id": sid,
+        "round": rnd,
+    }
+    if len(args) > _EVENT_ARGS_MAX:
+        ev["args_chars"] = len(args)
+    ev.update(extra)
+    return ev
+
+
+def _ev_enrich_end(sess: dict, result: Any) -> None:
+    ev = sess.get("end_event")
+    if not isinstance(ev, dict) or not isinstance(result, dict):
+        return
+    for k in ("elapsed_s", "started_at", "ended_at", "rounds", "context_tokens",
+              "max_context_tokens", "delivered_n", "wake_after_s", "wake_on",
+              "restart", "stop_reason"):
+        if k in result and k not in ev:
+            ev[k] = result[k]
+
+
+def _derive_session_events(sid: str, sess: dict, messages: list) -> list[tuple[tuple, dict]]:
+    """把一口会话的 messages（存档或运行中快照）展开成细化事件：
+    delivered（开场/中途投递）→ llm_response（正文/思考/工具数）→ tool_exec/error/timeout。
+    与 facts.db 的 main llm_subcall 成功行按序配对（窗口缺行时从末尾对齐，缺元数据的
+    旧块仍保留内容与工具事件）。返回 [(sort_key, event), …]。"""
+    blocks, outs = _ev_split_blocks(messages)
+    out: list[tuple[tuple, dict]] = []
+    serial = 0
+
+    def emit(ep: float, nk: int, sub: int, ev: dict) -> None:
+        nonlocal serial
+        serial += 1
+        out.append(((ep, nk, sub, serial), ev))
+
+    start_n = int(sess.get("start_n") or 0)
+    start_ep = float(sess.get("start_epoch") or 0.0)
+    start_at = str(sess.get("start_at") or (_ev_iso(start_ep) if start_ep else ""))
+    end_n = int(sess.get("end_n") or 0)
+    end_ep = float(sess.get("end_epoch") or 0.0)
+    end_at = str(sess.get("end_at") or "")
+    opening_block = blocks[0] if blocks else None
+    opening_consumed = False
+
+    def emit_users(block: dict, *, ep: float, nk: int, at: str, when: str,
+                   sub_base: int = 5) -> None:
+        nonlocal opening_consumed
+        for ui, um in enumerate(block.get("users") or []):
+            if block is opening_block and ui == 0:
+                if opening_consumed:
+                    continue
+                opening_consumed = True
+                w = "start"
+            else:
+                w = when
+            text = _ev_user_text(um)
+            if not text.strip():
+                continue
+            if text.lstrip().startswith("[meter]"):
+                emit(ep, nk, sub_base + ui, {
+                    "event": "meter", "at": at, "session_id": sid,
+                    "content": _ev_clip(text, 500)})
+            else:
+                emit(ep, nk, sub_base + ui, {
+                    "event": "delivered", "at": at, "when": w,
+                    "session_id": sid, "chars": len(text),
+                    "preview": _ev_clip(text)})
+
+    def emit_tools(fcs: list[dict], *, ep: float, nk: int, at: str,
+                   rnd: int | None, sub_base: int = 30) -> None:
+        for ti, fc in enumerate(fcs):
+            emit(ep, nk, sub_base + ti,
+                 _ev_tool_event(fc, outs, at=at, sid=sid, rnd=rnd))
+
+    def enrich(ev: Any, content: str, reasoning: str, fcs: list[dict]) -> None:
+        if not isinstance(ev, dict):
+            return
+        if content:
+            ev["content"] = _ev_clip(content)
+            ev["content_chars"] = len(content)
+        if reasoning:
+            ev["reasoning"] = _ev_clip(reasoning)
+            ev["reasoning_chars"] = len(reasoning)
+        if fcs:
+            ev["tool_count"] = len(fcs)
+
+    if opening_block is not None:
+        emit_users(opening_block, ep=start_ep, nk=start_n, at=start_at, when="start")
+    model_blocks = [b for b in blocks if b.get("model") or b.get("outputs")]
+    rows_ok = [m for m in sess.get("main") or [] if m.get("ok")]
+    pairs: list[tuple[dict, dict]] = []
+    orphans: list[dict] = []
+    if rows_ok:
+        if len(model_blocks) >= len(rows_ok):
+            pairs = list(zip(model_blocks[-len(rows_ok):], rows_ok))
+            orphans = model_blocks[:-len(rows_ok)]
+        else:
+            pairs = list(zip(model_blocks, rows_ok[-len(model_blocks):]))
+    else:
+        orphans = list(model_blocks)
+    for oi, b in enumerate(orphans):
+        base = 1000 + oi * 100
+        content, reasoning, fcs = _ev_block_parts(b)
+        ev = {"event": "llm_response", "at": start_at, "session_id": sid,
+              "round": None, "brain": "", "model": "", "status": ""}
+        enrich(ev, content, reasoning, fcs)
+        emit(start_ep, start_n, base + 30, ev)
+        emit_tools(fcs, ep=start_ep, nk=start_n, at=start_at, rnd=None,
+                   sub_base=base + 60)
+        if b is not opening_block:
+            emit_users(b, ep=start_ep, nk=start_n, at=start_at, when="mid",
+                       sub_base=base + 5)
+    for b, m in pairs:
+        ep = float(m.get("epoch") or 0.0)
+        nk = int(m.get("n") or 0)
+        at = str(m.get("at") or "")
+        rnd = m.get("round")
+        emit_users(b, ep=ep, nk=nk, at=at, when="mid", sub_base=5)
+        content, reasoning, fcs = _ev_block_parts(b)
+        enrich(m.get("event"), content, reasoning, fcs)
+        emit_tools(fcs, ep=ep, nk=nk, at=at, rnd=rnd, sub_base=30)
+    paired_ids = {id(b) for b, _ in pairs} | {id(b) for b in orphans}
+    for b in blocks:
+        if id(b) in paired_ids:
+            continue
+        emit_users(b, ep=(end_ep or start_ep), nk=(end_n or start_n),
+                   at=(end_at or start_at), when="mid", sub_base=5)
+    return out
+
+
+def _events_from_facts(home: Path, n: int) -> list[dict]:
+    """新内核事件流（v2.10.45+ 无 events.py）：facts.db + 会话存档/快照合成，
+    按时间排序取最后 n 条（旧→新）。
+
+    - facts.db：进程/会话生命周期、llm_subcall（拆 llm_request + llm_response/llm_error，
+      子调用池 → llm_subcall）、mail/bell/sent、daemon/inbox 等全部事实；
+    - 会话 messages（data/sessions/<sid>.json 或运行中的 .partial.json）：开场/中途
+      投递（delivered）、模型正文/思考（并入 llm_response）、每次工具调用
+      （tool_exec / tool_error / tool_timeout，参数 + 结果预览）；
+    - 不新增第二份日志：观察面只读内核既有单一事实源（facts.db + sessions）。
+    """
+    n = max(1, int(n))
+    cap = max(n * 4, 1500)
+    rows_all: list[dict] = []
+    try:
+        rows_all.extend(factsdb.tail(home, None, cap))
+    except Exception:
+        pass
+    for typ, k in (("session_start", 20), ("session_end", 20), ("session_crash", 10)):
+        try:
+            rows_all.extend(factsdb.tail(home, typ, k))
+        except Exception:
+            pass
+    by_n: dict[int, dict] = {}
+    for r in rows_all:
+        if isinstance(r, dict) and isinstance(r.get("n"), int):
+            by_n[r["n"]] = r
+    rows = [by_n[k] for k in sorted(by_n)]
+    entries: list[tuple[tuple, dict]] = []
+    serial = 0
+
+    def emit(ep: float, nk: int, sub: int, ev: dict) -> None:
+        nonlocal serial
+        serial += 1
+        entries.append(((ep, nk, sub, serial), ev))
+
+    sessions: dict[str, dict] = {}
+    cur_sid: str | None = None
+    cur_round = 0
+    for r in rows:
+        typ = str(r.get("type") or "")
+        at = str(r.get("at") or "")
+        ep = _ev_epoch(at) or 0.0
+        nk = int(r.get("n") or 0)
+        if typ == "session_start":
+            sid = str(r.get("session_id") or "")
+            cur_sid = sid
+            cur_round = 0
+            emit(ep, nk, 0, {"event": "session_start", "at": at, "session_id": sid})
+            if sid:
+                sessions[sid] = {"start_n": nk, "start_at": at, "start_epoch": ep,
+                                 "main": [], "end_event": None}
+            continue
+        if typ in ("session_end", "session_crash"):
+            ev = {k: v for k, v in r.items() if k not in ("n", "type")}
             ev["event"] = typ
             ev.setdefault("at", at)
-        out.append(ev)
-    return out
+            emit(ep, nk, 0, ev)
+            if cur_sid in sessions:
+                sessions[cur_sid]["end_n"] = nk
+                sessions[cur_sid]["end_at"] = at
+                sessions[cur_sid]["end_epoch"] = ep
+                sessions[cur_sid]["end_event"] = ev
+            cur_sid = None
+            cur_round = 0
+            continue
+        if typ == "llm_subcall":
+            pool = str(r.get("pool") or "main")
+            brain = str(r.get("brain") or "")
+            model = str(r.get("model") or "")
+            usage = r.get("usage") if isinstance(r.get("usage"), dict) else {}
+            try:
+                elapsed = round(float(r.get("duration_ms") or 0) / 1000.0, 2)
+            except Exception:
+                elapsed = 0.0
+            att = r.get("attempt", 1)
+            try:
+                att = int(att)
+            except Exception:
+                att = 1
+            toks = _ev_tokens(usage)
+            base_ev: dict[str, Any] = {
+                "at": at, "brain": brain, "model": model, "pool": pool,
+                "elapsed_s": elapsed,
+                "context_tokens": toks["input"],
+                "input_tokens": toks["input"], "output_tokens": toks["output"],
+                "cached_tokens": toks["cached"], "reasoning_tokens": toks["reasoning"],
+                "usage": usage,
+            }
+            if r.get("id"):
+                base_ev["id"] = r["id"]
+            if r.get("context_window"):
+                base_ev["context_window"] = r["context_window"]
+            if cur_sid:
+                base_ev["session_id"] = cur_sid
+            has_err = bool(r.get("error") or r.get("error_class"))
+            err_ev: dict[str, Any] = {}
+            if has_err:
+                err_ev["error_class"] = r.get("error_class") or ""
+                err_ev["error"] = _ev_clip(r.get("error") or r.get("error_class") or "", 500)
+                if r.get("http_status") is not None:
+                    err_ev["http_status"] = r["http_status"]
+                if r.get("error_body"):
+                    err_ev["error_body"] = _ev_clip(r.get("error_body"), 1000)
+            if pool == "main":
+                if att <= 1:
+                    cur_round += 1
+                rnd = cur_round
+                req_ev = {"event": "llm_request", "at": at, "round": rnd,
+                          "brain": brain, "model": model, "pool": pool,
+                          "attempt": att}
+                if cur_sid:
+                    req_ev["session_id"] = cur_sid
+                emit(ep, nk, 10, req_ev)
+                if not has_err:
+                    ev = {"event": "llm_response", "at": at, "round": rnd,
+                          "status": r.get("status") or "", **base_ev}
+                    emit(ep, nk, 20, ev)
+                    if cur_sid in sessions:
+                        sessions[cur_sid]["main"].append({
+                            "n": nk, "at": at, "epoch": ep, "round": rnd, "ok": True,
+                            "event": ev})
+                else:
+                    ev = {"event": "llm_error", "at": at, "round": rnd,
+                          "attempt": att, "status": r.get("status") or "",
+                          "brain": brain, "model": model, "pool": pool,
+                          "elapsed_s": elapsed, **err_ev}
+                    if cur_sid:
+                        ev["session_id"] = cur_sid
+                    emit(ep, nk, 20, ev)
+                    if cur_sid in sessions:
+                        sessions[cur_sid]["main"].append({
+                            "n": nk, "at": at, "epoch": ep, "round": rnd, "ok": False})
+                continue
+            ev = {"event": "llm_subcall", "at": at, "attempt": att,
+                  "status": r.get("status") or "", **base_ev}
+            if has_err:
+                ev.update(err_ev)
+            emit(ep, nk, 20, ev)
+            continue
+        ev = {k: v for k, v in r.items() if k not in ("n", "type")}
+        ev["event"] = typ
+        ev.setdefault("at", at)
+        if typ in ("mail", "sent", "outbox"):
+            for fld in ("text", "reply"):
+                if isinstance(ev.get(fld), str):
+                    raw_txt = ev[fld]
+                    ev[fld] = _ev_clip(raw_txt)
+                    ev[fld + "_chars"] = len(raw_txt)
+        elif typ == "bell":
+            if isinstance(ev.get("note"), str):
+                raw_txt = ev["note"]
+                ev["note"] = _ev_clip(raw_txt)
+                ev["note_chars"] = len(raw_txt)
+        emit(ep, nk, 0, ev)
+
+    # 会话存档/运行快照 → 正文、思考、工具调用、送达事件（只加载最近若干口）
+    sdir = home / "data" / "sessions"
+    if sdir.is_dir() and sessions:
+        ordered = sorted(sessions.items(),
+                         key=lambda kv: (kv[1].get("start_epoch") or 0.0), reverse=True)
+        loaded = 0
+        derived_count = 0
+        for sid, sess in ordered:
+            if loaded >= 12:
+                break
+            if loaded >= 1 and derived_count >= n * 2 + 20:
+                break
+            if not sid or not _SESSION_ID_RE.match(sid):
+                continue
+            messages: list | None = None
+            ap = sdir / f"{sid}.json"
+            pp = sdir / f"{sid}.partial.json"
+            if ap.is_file():
+                try:
+                    raw = json.loads(ap.read_text(encoding="utf-8"))
+                    if isinstance(raw, dict):
+                        msgs = raw.get("messages")
+                        messages = msgs if isinstance(msgs, list) else None
+                        _ev_enrich_end(sess, raw.get("result"))
+                except Exception:
+                    messages = None
+            if messages is None and pp.is_file():
+                try:
+                    raw = json.loads(pp.read_text(encoding="utf-8"))
+                    if isinstance(raw, list):
+                        messages = raw
+                except Exception:
+                    messages = None
+            if not isinstance(messages, list):
+                continue
+            loaded += 1
+            derived = _derive_session_events(sid, sess, messages)
+            derived_count += len(derived)
+            entries.extend(derived)
+
+    entries.sort(key=lambda x: x[0])
+    return [ev for _, ev in entries[-n:]]
 
 
 def _events_tail(path: Path, n: int) -> list[dict]:

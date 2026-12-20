@@ -130,7 +130,7 @@
   .mailrow{padding:7px 10px;border:1px solid var(--line);border-radius:8px;margin-bottom:7px;font-size:13px;
            white-space:pre-wrap;word-break:break-word}
   .mailrow .t{color:var(--sub);font-size:11.5px;font-family:var(--mono)}
-  .ev{border-left:3px solid var(--line);padding:4px 10px;margin-bottom:6px;font-size:12.5px}
+  .ev{border-left:3px solid var(--line);padding:4px 10px;margin-bottom:6px;font-size:12.5px;white-space:pre-wrap;word-break:break-word}
   .ev .t{color:var(--sub);font-family:var(--mono);font-size:11.5px}
   /* 呼吸（会话）总结列表：点行展开全文 */
   details.sessrow{border:1px solid var(--line);border-radius:8px;margin-bottom:7px;overflow:hidden}
@@ -1336,6 +1336,10 @@ function switchTab(t) {
 
 /* 事件流渲染（本地/远端共用——远端走 ssh 观察通道同一条 observe 实现） */
 function eventsHtml(evs) {
+  const evClip = (s, n = 300) => {
+    s = String(s ?? "");
+    return s.length > n ? esc(s.slice(0, n)) + "…" : esc(s);
+  };
   return evs.slice().reverse().map(e => {
     const t = e.at || e.sent_at || e._logged_at || "";
     const k = e.event || e.kind || "ev";
@@ -1344,26 +1348,85 @@ function eventsHtml(evs) {
       const bits = [];
       if (e.brain) bits.push(esc(e.brain));
       if (e.round !== undefined && e.round !== null) bits.push(`第${esc(String(e.round))}轮`);
+      if (e.attempt !== undefined && e.attempt !== null && Number(e.attempt) > 1) bits.push(`腿${esc(String(e.attempt))}`);
       if (e.elapsed_s !== undefined && e.elapsed_s !== null) bits.push(`${esc(String(e.elapsed_s))}s`);
       if (e.round_cost_cny !== undefined && e.round_cost_cny !== null) bits.push(`¥${esc(String(e.round_cost_cny))}`);
       if (e.context_tokens !== undefined && e.context_tokens !== null) bits.push(`ctx ${esc(String(e.context_tokens))} tok`);
+      if (e.cached_tokens !== undefined && e.cached_tokens !== null && Number(e.cached_tokens) > 0) bits.push(`cached ${esc(String(e.cached_tokens))}`);
+      if (e.reasoning_tokens !== undefined && e.reasoning_tokens !== null && Number(e.reasoning_tokens) > 0) bits.push(`thinking ${esc(String(e.reasoning_tokens))}`);
+      if (e.output_tokens !== undefined && e.output_tokens !== null) bits.push(`out ${esc(String(e.output_tokens))} tok`);
       if (e.status && e.status !== "completed") bits.push(esc(String(e.status)));
+      const parts = [bits.join(" · ")];
+      if (e.reasoning) parts.push(`<span style="color:var(--sub)">思考：${evClip(e.reasoning, 260)}</span>`);
       const content = e.content || (e.error ? String(e.error) : "");
-      body = bits.join(" · ") +
-             (content ? `<br><span style="color:var(--sub)">${esc(content.slice(0, 160))}${content.length > 160 ? "…" : ""}</span>` : "");
+      if (content) parts.push(`<span>${evClip(content, 360)}</span>`);
+      if (e.tool_count) parts.push(`<span style="color:var(--sub)">工具调用 ${esc(String(e.tool_count))} 次</span>`);
+      body = parts.filter(Boolean).join("<br>");
     } else if (k === "llm_request") {
-      body = `<span style="color:var(--sub)">第${esc(String(e.round ?? "?"))}轮 · 请求大脑…</span>`;
-    } else if (k === "tool_exec") {
-      body = `<b>${esc(e.tool || "")}</b> <span class="mono" style="font-size:11.5px">${esc(String(e.args || "").slice(0, 110))}</span><br>` +
-             `<span style="color:var(--sub)">${esc(String(e.preview || "").slice(0, 110))}</span>`;
+      const bits = [`第${esc(String(e.round ?? "?"))}轮`, "请求大脑…"];
+      if (e.brain) bits.push(esc(e.brain));
+      if (e.attempt !== undefined && e.attempt !== null && Number(e.attempt) > 1) bits.push(`腿${esc(String(e.attempt))}`);
+      body = `<span style="color:var(--sub)">${bits.join(" · ")}</span>`;
+    } else if (k === "llm_error") {
+      const bits = [];
+      if (e.brain) bits.push(esc(e.brain));
+      if (e.round !== undefined && e.round !== null) bits.push(`第${esc(String(e.round))}轮`);
+      if (e.attempt !== undefined && e.attempt !== null && Number(e.attempt) > 1) bits.push(`腿${esc(String(e.attempt))}`);
+      if (e.error_class) bits.push(esc(e.error_class));
+      if (e.elapsed_s !== undefined && e.elapsed_s !== null) bits.push(`${esc(String(e.elapsed_s))}s`);
+      body = `<span style="color:var(--err)">${bits.join(" · ")}${e.error ? " · " + evClip(e.error, 260) : ""}</span>`;
+    } else if (k === "llm_subcall") {
+      const bits = ["子调用"];
+      if (e.brain) bits.push(esc(e.brain));
+      if (e.status && e.status !== "completed") bits.push(esc(String(e.status)));
+      if (e.elapsed_s !== undefined && e.elapsed_s !== null) bits.push(`${esc(String(e.elapsed_s))}s`);
+      if (e.context_tokens !== undefined && e.context_tokens !== null) bits.push(`ctx ${esc(String(e.context_tokens))} tok`);
+      if (e.output_tokens !== undefined && e.output_tokens !== null) bits.push(`out ${esc(String(e.output_tokens))} tok`);
+      body = `<span style="color:var(--sub)">${bits.join(" · ")}${e.error ? " · " + evClip(e.error, 200) : ""}</span>`;
+    } else if (k === "tool_exec" || k === "tool_error" || k === "tool_timeout") {
+      const tag = k === "tool_timeout" ? ' <span style="color:var(--warn)">超时</span>'
+                : k === "tool_error" ? ' <span style="color:var(--err)">错误</span>' : "";
+      const ex = (e.exit_code !== undefined && e.exit_code !== null) ? ` · exit ${esc(String(e.exit_code))}` : "";
+      body = `<b>${esc(e.tool || "")}</b>${tag}${ex} <span class="mono" style="font-size:11.5px">${evClip(e.args || "", 220)}</span>` +
+             (e.preview ? `<br><span style="color:var(--sub)">${evClip(e.preview, 320)}</span>` : "");
+    } else if (k === "delivered" || k === "user_message") {
+      const when = e.when === "mid" ? "中途送达" : "开工送达";
+      body = `<span style="color:var(--sub)">${when}${e.chars !== undefined ? ` · ${esc(String(e.chars))} 字符` : ""}</span>` +
+             (e.preview ? `<br><span style="color:var(--sub)">${evClip(e.preview, 320)}</span>` : "");
+    } else if (k === "meter") {
+      body = `<span style="color:var(--sub)">${evClip(e.content || e.preview || JSON.stringify(e), 200)}</span>`;
     } else if (k === "session_start") {
       body = `<span style="color:var(--sub)">会话开始 ${esc(e.session_id || "")}</span>`;
     } else if (k === "session_end") {
-      body = `<span style="color:var(--sub)">${esc(e.stop_reason || "会话结束")}${e.rounds !== undefined ? ` · ${esc(String(e.rounds))} 轮` : ""}</span>`;
+      const bits = [esc(e.stop_reason || "会话结束")];
+      if (e.rounds !== undefined && e.rounds !== null) bits.push(`${esc(String(e.rounds))} 轮`);
+      if (e.elapsed_s !== undefined && e.elapsed_s !== null) bits.push(`${esc(String(e.elapsed_s))}s`);
+      if (e.context_tokens !== undefined && e.context_tokens !== null) bits.push(`ctx ${esc(String(e.context_tokens))} tok`);
+      if (Object.prototype.hasOwnProperty.call(e, "wake_after_s")) {
+        bits.push(e.wake_after_s === null ? "驻留待唤" : `休眠 ${esc(String(e.wake_after_s))}s`);
+      } else if (e.restart) bits.push("自重启");
+      body = `<span style="color:var(--sub)">${bits.join(" · ")}</span>`;
+    } else if (k === "session_crash") {
+      body = `<span style="color:var(--err)">${evClip(e.error || JSON.stringify(e), 260)}</span>`;
+    } else if (k === "serve_ready") {
+      body = `<span style="color:var(--sub)">进程就绪 pid=${esc(String(e.pid ?? "?"))} · xuseek ${esc(String(e.version || ""))}</span>`;
+    } else if (k === "daemon_stop" || k === "daemon_restart" || k === "daemon_error" || k === "config_reload_failed" || k.startsWith("inbox_")) {
+      const bits = [];
+      if (e.session_id) bits.push(esc(String(e.session_id)));
+      if (e.error) bits.push(evClip(e.error, 260));
+      if (e.note) bits.push(evClip(e.note, 200));
+      if (!bits.length) bits.push(evClip(JSON.stringify(e), 200));
+      const col = (k === "daemon_error" || k === "config_reload_failed" || k.endsWith("_failed") || k === "inbox_crash") ? "var(--err)" : "var(--sub)";
+      body = `<span style="color:${col}">${bits.join(" · ")}</span>`;
     } else if (k === "mail" || k === "outbox") {
-      body = `<span style="color:var(--sub)">${esc(e.from || e.sender || e.to || "")}：${esc(String(e.text || "").slice(0, 160))}</span>`;
+      body = `<span style="color:var(--sub)">${esc(e.from || e.sender || e.to || "")}：${evClip(e.text || "", 300)}</span>`;
+    } else if (k === "sent") {
+      const st = e.ok === false ? ` · 失败${e.status ? " " + esc(String(e.status)) : ""}` : (e.status ? ` · ${esc(String(e.status))}` : "");
+      body = `<span style="color:var(--sub)">→ ${esc(e.to || "")}${st}：${evClip(e.text || "", 300)}</span>`;
+    } else if (k === "bell") {
+      body = `<span style="color:var(--sub)">铃：${evClip(e.note || "", 240)}</span>`;
     } else {
-      body = esc(JSON.stringify(e).slice(0, 200));
+      body = evClip(JSON.stringify(e), 240);
     }
     return `<div class="ev"><span class="t">${fmtT(t)} · ${esc(k)}</span><br>${body}</div>`;
   }).join("") || "<p>（事件流为空：尚无事件或事实）</p>";
@@ -1626,7 +1689,7 @@ async function sessToggle(el) {
 
 async function _renderToolsTabRaw(id) {
   // 工具/技能调用统计：聚合最近事件窗口里的 tool_exec / tool_error / tool_timeout。
-  // 事件仅存于 agent 进程内存（重启清零），属进程生命周期内的真实计数。
+  // 新内核事件由 facts.db + 会话存档/快照推导（含结果状态）。
   const r = await api(`/api/agents/${id}/events?limit=500`);
   if (id !== cur) return;
   const evs = r.events || [];
@@ -1650,7 +1713,7 @@ async function _renderToolsTabRaw(id) {
   setPane(
 `
     <p class="hint" style="color:var(--sub)">工具与技能（自注册的技能也是一等工具）的调用统计。
-    数据来自事件流（旧内核事件仅存于进程内存、重启清零；新内核由 facts.db 最近事实推导）；
+    数据来自事件流（旧内核读 events.jsonl；新内核由 facts.db + 会话存档/快照合成，含每次工具调用与结果）；
     此处回看最近 500 条事件，覆盖 ${started} 口呼吸 / ${llmRounds} 轮 LLM 调用。</p>
     ${rows.length ? `<table class="jt"><thead><tr><th>工具</th><th>调用</th><th>失败</th><th>超时</th><th>最近调用</th></tr></thead>
       <tbody>${rows.map(([t, s]) => `<tr>
@@ -1661,7 +1724,7 @@ async function _renderToolsTabRaw(id) {
         <td style="color:var(--sub)">${s.last ? fmtT(s.last) : "-"}</td>
       </tr>`).join("")}
       <tr><td><b>合计</b></td><td><b>${tot.n}</b></td><td>${tot.err}</td><td>${tot.tmo}</td><td></td></tr>
-      </tbody></table>` : "<p>（事件窗口内没有工具调用记录——agent 刚启动或进程重启过）</p>"}`
+      </tbody></table>` : "<p>（事件窗口内没有工具调用记录——agent 刚启动或尚无工具调用）</p>"}`
   );
 }
 

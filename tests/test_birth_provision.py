@@ -393,7 +393,7 @@ def test_observe_reads_files_for_any_runtime(tmp_path, monkeypatch):
 
 
 def test_observe_events_derived_from_facts(tmp_path, monkeypatch):
-    """新内核没有 events.py：事件流从 facts.db 最近事实推导。"""
+    """新内核没有 events.py：事件流从 facts.db 最近事实推导（含 llm_request + 响应）。"""
     monkeypatch.setattr(agentops, "_home", lambda a: tmp_path)
     (tmp_path / "data").mkdir()
     factsdb.append(tmp_path, "session_start", session_id="s1")
@@ -403,11 +403,12 @@ def test_observe_events_derived_from_facts(tmp_path, monkeypatch):
     factsdb.append(tmp_path, "session_end", session_id="s1",
                    stop_reason="ok", rounds=1)
     evs = agentops._observe_files({}, "events", 10)
-    assert [e["event"] for e in evs] == ["session_start", "llm_response", "session_end"]
-    assert evs[1]["brain"] == "fad0/flash"
-    assert evs[1]["elapsed_s"] == 1.23
-    assert evs[1]["context_tokens"] == 321
-    assert evs[1]["status"] == "completed"
+    assert [e["event"] for e in evs] == [
+        "session_start", "llm_request", "llm_response", "session_end"]
+    assert evs[2]["brain"] == "fad0/flash"
+    assert evs[2]["elapsed_s"] == 1.23
+    assert evs[2]["context_tokens"] == 321
+    assert evs[2]["status"] == "completed"
     assert agentops._observe_files({}, "events", 2)[-1]["event"] == "session_end"
 
 
