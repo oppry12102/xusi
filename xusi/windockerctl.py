@@ -213,6 +213,8 @@ def _render_compose(unit: str, source_dir: Path, home: Path,
     # 环境值一律走 _yq（json 转义）：C:\\data 直写在 f-string 里会变成单反斜杠
     # ——YAML 双引号标量的 \\d 是非法转义，compose 解析直接报错（2026-12-13 冒烟实测）
     cdata = _yq("C:\\data")
+    # 预先拼好卷路径：Python 3.11 的 f-string 表达式内不允许反斜杠
+    win_home_vol = _yq(home + ":C:\\data")
     # shell 归部署（内核契约）：镜像烘了 busybox（ash）才渲染 XUSEEK_SHELL——
     # 缺失时内核按约定用 /bin/sh，容器里没有，run_shell 会响亮报错（不静默）
     shell_env = ""
@@ -228,7 +230,7 @@ services:
     image: {_yq(_image_tag(version))}
     container_name: {_yq(unit)}
 {ports}    volumes:
-      - {_yq(f"{home}:C:\\data")}
+      - {win_home_vol}
 {share_vol}    working_dir: {_yq(workdir)}
     entrypoint: ["python", "-m", "xuseek"]
     environment:
