@@ -1302,6 +1302,7 @@ def status(agent_id: str, *, mask_roots: bool = False) -> dict:
         "roots": roots,
         "desired_state": agent.get("desired_state", "running"),
         "runtime": agent.get("runtime") or "systemd",
+        "timezone": agent.get("timezone") or "",
         "created_at": agent.get("created_at"),
         "updated_at": agent.get("updated_at"),
         "fetched_at": _iso(),
@@ -1914,8 +1915,8 @@ def _events_tail(path: Path, n: int) -> list[dict]:
 
 
 def _wake_at(row: dict) -> str | None:
-    """唤醒点：有 continuation 读其 wake_at（None=不定时）；无 continuation 按旧
-    requested_sleep_seconds / 默认节律 600s。与内核 api._wake_at 同一规则。"""
+    """唤醒点：v2.10.48 扁平 wake_after_s（None=不定时/驻留）；v2.10.47 continuation；
+    旧内核 requested_sleep_seconds / 默认节律 600s。与内核 api._wake_at 同一规则。"""
     try:
         base = datetime.strptime(str(row.get("at")), "%Y-%m-%dT%H:%M:%SZ").replace(
             tzinfo=timezone.utc)
@@ -1926,6 +1927,12 @@ def _wake_at(row: dict) -> str | None:
                 return None
             return datetime.fromtimestamp(float(wake), tz=timezone.utc).strftime(
                 "%Y-%m-%dT%H:%M:%SZ")
+        if "wake_after_s" in row:
+            wake = row.get("wake_after_s")
+            if wake is None:
+                return None
+            return (base + timedelta(seconds=float(wake))
+                    ).strftime("%Y-%m-%dT%H:%M:%SZ")
         gap = row.get("requested_sleep_seconds")
         return (base + timedelta(seconds=600.0 if gap is None else float(gap))
                 ).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -1933,12 +1940,25 @@ def _wake_at(row: dict) -> str | None:
         return None
 
 
+def _wake_on_admin_only(wake_on: Any) -> bool:
+    """wake_on 是否只等管理员来信（v2.10.48 驻留：wake_after_s=null +
+    wake_on=[{"type":"mail","from":"admin"}] 等元素；空条件/任意信号不算）。"""
+    if not isinstance(wake_on, list) or not wake_on:
+        return False
+    for cond in wake_on:
+        if not isinstance(cond, dict):
+            return False
+        if cond.get("type") != "mail" or cond.get("from") != "admin":
+            return False
+    return True
+
+
 def _daemon_block(home: Path) -> dict:
     """守护状态——与内核 api._derived_status 同一规则，从 data/ 落盘文件推导：
     呼吸中 = 末条 session_start 晚于 max(末条 session_end, 末条 session_crash)
     （v2.10.10+ 账本推导；旧内核看 breath.json 存在）；末条 session_end 的
-    stop_requested = 停机驻留；末条 daemon_error 晚于末条 session_end = error；
-    其余 = 休眠，唤醒点见 _wake_at。"""
+    stop_requested / v2.10.48 wake_after_s=null+wake_on 只等 admin 来信 = 驻留；
+    末条 daemon_error 晚于末条 session_end = error；其余 = 休眠，唤醒点见 _wake_at。"""
     out: dict[str, Any] = {"state": "init",
                            "session_count": factsdb.count(home, "session_end"),
                            "current_session": None, "next_wake_at": None}
@@ -1970,6 +1990,14 @@ def _daemon_block(home: Path) -> dict:
             out["next_wake_at"] = _wake_at(last)
     elif last.get("stop_requested"):
         out["state"] = "parked"
+    elif "wake_after_s" in last and str(last.get("stop_reason") or "") == "end_session":
+        # v2.10.48 扁平唤醒参数：wake_after_s=null 无定时（wake_on 只等 admin 来信 = 驻留）；
+        # 数字 = 定时休眠（at + wake_after_s）
+        if last.get("wake_after_s") is None:
+            out["state"] = "parked" if _wake_on_admin_only(last.get("wake_on")) else "sleeping"
+        else:
+            out["state"] = "sleeping"
+            out["next_wake_at"] = _wake_at(last)
     else:
         out["state"] = "sleeping"
         out["next_wake_at"] = _wake_at(last)
@@ -2053,17 +2081,47 @@ def _final_text_from_messages(messages) -> str:
     return ""
 
 
+def _summary_for_session(home: Path, res: dict, messages) -> tuple[str, str]:
+    """会话交代（end_session summary）取值与来源。
+
+    优先级：新内核存档 `summary_md`（会话结束时快照的 workspace/summary.md）→
+    旧档 `final_summary` → 会话窗口内落盘的当前 workspace/summary.md（兼容已存的
+    v2.10.48 存档：文件 mtime 落在本口 started_at..ended_at 之间即属本口）→
+    末条 assistant 正文（展示派生兜底）。"""
+    sm = res.get("summary_md")
+    if isinstance(sm, str):
+        return sm, "summary_md"
+    fs = res.get("final_summary")
+    if isinstance(fs, str) and fs.strip():
+        return fs, "final_summary"
+    p = home / "workspace" / "summary.md"
+    try:
+        st = p.stat()
+        txt = p.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        st, txt = None, ""
+    if st is not None and txt.strip():
+        a = _ev_epoch(res.get("started_at"))
+        b = _ev_epoch(res.get("ended_at"))
+        if a is not None and b is not None and (a - 1.0) <= st.st_mtime <= (b + 2.0):
+            return txt, "summary_md_window"
+    d = _final_text_from_messages(messages)
+    return (d, "last_message") if d else ("", "")
+
+
 def session_detail(agent_id: str, session_id: str) -> dict:
     """单口呼吸的完整总结：读 data/sessions/<id>.json 存档的 result 段
-    （session_end 索引已瘦身——tokens/成本/时长归存档；旧档有 final_summary，
-    新档由 messages 派生展示）。纯磁盘读取，agent 停机也能看；不返回 messages。
+    （session_end 索引已瘦身——tokens/成本/时长归存档；会话交代 summary 见
+    _summary_for_session：新内核 summary_md > 旧档 final_summary > 会话窗口内
+    summary.md > 末条 assistant 正文）。纯磁盘读取，agent 停机也能看；不返回 messages。
 
     存档缺失（大脑清理过/会话中途崩溃未及落盘）→ AgentError 可读文案。"""
     agent = get_agent_or_404(agent_id)
+    home = _home(agent)
     sid = str(session_id or "").strip()
     if not _SESSION_ID_RE.match(sid):
         raise AgentError(f"非法 session_id：{session_id!r}")
-    p = _home(agent) / "data" / "sessions" / f"{sid}.json"
+    p = home / "data" / "sessions" / f"{sid}.json"
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -2073,8 +2131,9 @@ def session_detail(agent_id: str, session_id: str) -> dict:
     if not isinstance(data, dict) or not isinstance(data.get("result"), dict):
         raise AgentError(f"会话存档结构异常（缺 result 段）：{sid}")
     res = dict(data["result"])
-    if "final_summary" not in res:
-        res["final_summary"] = _final_text_from_messages(data.get("messages"))
+    summary, source = _summary_for_session(home, res, data.get("messages"))
+    res["final_summary"] = summary
+    res["summary_source"] = source
     return {"id": agent_id, "session_id": sid, "result": res}
 
 

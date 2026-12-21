@@ -18,6 +18,21 @@
 > watch 双布局定位，见 docs/kernel-v279-upstream-feedback.md）；v2.7.79 的
 > 临时修补包已从 versions/ 移除，本机存量若还在 v2.7.79 请按本文升到 v2.7.80。
 
+## 升级通知信必含项（2026-12-21 主人令）
+
+内核升级时 `workspace/playbook/` 种子**不会自动覆盖**（归大脑所有）；旧种子可能在
+升级后与新内核冲突（实案 02bb：旧 `发信.md` 教已删除的 `send_mail` 工具，它改用了
+`python3 -m xuseek mail`——那是入信口，写 `mail(from=admin)`，回信变成「管理员去信」）。
+因此**每封自主升级通知信都必须包含「检查并更新种子」这一段**：
+
+- 说明新内核 `xuseek/seeds/` 教学已更新、旧 playbook 不会自动覆盖；
+- 要求智能体自主对照 `$XUSEEK_HOME/xuseek/xuseek/seeds/`（容器内 `/data/xuseek/xuseek/seeds/`）
+  与 `workspace/playbook/`，对过时的旧种子用新种子覆盖/更新（有自有补充则合并保留；
+  `邮箱收发.md`/`微信聊天渠道.md`/`计划任务.md` 属 `deploy/seedpacks/`，不在 xuseek/seeds，勿误删）；
+- 提示常见坑：v2.10.52 起内核工具只剩 `run_shell`/`end_session`，发信只用
+  `python3 -m xuseek send "…"`；`xuseek mail` 是入信口（写 `mail(from=admin)`），不是发信口；
+- 要求更新后用正确发信口回一封简短回执（更新了哪些文件/已一致）。
+
 ## 0. 前置条件（顺序重要）
 
 1. **git pull 管理面**到 `ca56645` 及之后——老代码把未标注脑分到 "premium" 档，

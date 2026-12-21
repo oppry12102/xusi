@@ -477,3 +477,26 @@ def test_daemon_status_reads_continuation(tmp_path, monkeypatch):
     # 旧内核字段：无 continuation 时仍按 stop_requested 兼容
     factsdb.append(tmp_path, "session_end", session_id="c3", stop_requested=True)
     assert agentops._daemon_block(tmp_path)["state"] == "parked"
+    # v2.10.48 扁平唤醒参数：wake_after_s=null + wake_on 只等 admin 来信 → parked（无假唤醒点）
+    factsdb.append(tmp_path, "session_end", session_id="c4",
+                   at="2026-12-20T13:03:01Z", stop_reason="end_session",
+                   wake_after_s=None, wake_on=[{"type": "mail", "from": "admin"}])
+    st = agentops._daemon_block(tmp_path)
+    assert st["state"] == "parked" and st["next_wake_at"] is None
+    # 数字 wake_after_s → sleeping, next = at + N
+    factsdb.append(tmp_path, "session_end", session_id="c5",
+                   at="2026-12-20T13:03:01Z", stop_reason="end_session",
+                   wake_after_s=120, wake_on=[{"type": "mail", "from": "admin"}])
+    st = agentops._daemon_block(tmp_path)
+    assert st["state"] == "sleeping" and st["next_wake_at"] == "2026-12-20T13:05:01Z"
+    # wake_after_s=null + 任意信号 → sleeping 但无定时（不得回落到默认 600s 假时间）
+    factsdb.append(tmp_path, "session_end", session_id="c6",
+                   at="2026-12-20T13:03:01Z", stop_reason="end_session",
+                   wake_after_s=None, wake_on=[{}])
+    st = agentops._daemon_block(tmp_path)
+    assert st["state"] == "sleeping" and st["next_wake_at"] is None
+    # 异常终局无 wake_after_s → 内核默认节律 600s
+    factsdb.append(tmp_path, "session_end", session_id="c7",
+                   at="2026-12-20T13:03:01Z", stop_reason="llm_error: x")
+    st = agentops._daemon_block(tmp_path)
+    assert st["state"] == "sleeping" and st["next_wake_at"] == "2026-12-20T13:13:01Z"

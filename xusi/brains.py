@@ -264,15 +264,32 @@ def render_brain_blocks(chosen: list[str]) -> list[str]:
         lines.append(f"base_url = {_q(spec.get('base_url', ''))}")
         lines.append(f"model = {_q(spec.get('model', ''))}")
         for k in _OPTIONAL_FIELDS:
-            if k in spec and spec[k] not in ("", None):
-                v = spec[k]
+            if k not in spec:
+                continue
+            v = spec[k]
+            if k == "temperature":
+                # temperature = "" 是内核的「不传该参数」哨兵——不能当空值跳过
+                # （跳过 = 内核缺省 0.5 反而会传）；旧池别名 default/omit/none 归一到它。
+                if v in ("default", "omit", "none"):
+                    v = ""
+                if v is None:
+                    continue
                 if isinstance(v, str):
-                    lines.append(f"{k} = {_q(v)}")
+                    lines.append(f"temperature = {_q(v)}")
                 elif isinstance(v, bool):
-                    # TOML 布尔必须小写（Python 直渲是 True/False = 非法）
-                    lines.append(f"{k} = {'true' if v else 'false'}")
+                    lines.append(f"temperature = {'true' if v else 'false'}")
                 else:
-                    lines.append(f"{k} = {v}")
+                    lines.append(f"temperature = {v}")
+                continue
+            if v in ("", None):
+                continue
+            if isinstance(v, str):
+                lines.append(f"{k} = {_q(v)}")
+            elif isinstance(v, bool):
+                # TOML 布尔必须小写（Python 直渲是 True/False = 非法）
+                lines.append(f"{k} = {'true' if v else 'false'}")
+            else:
+                lines.append(f"{k} = {v}")
         lines.append("")
     return lines
 

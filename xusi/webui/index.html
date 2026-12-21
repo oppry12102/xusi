@@ -780,6 +780,120 @@ const fmtDur = s => { if (!s) return "-"; const d = new Date(s); const ms = Date
   if (ms < 0 || isNaN(ms)) return "-"; const m = Math.floor(ms / 60000);
   return m < 60 ? m + " 分钟" : Math.floor(m / 60) + " 小时 " + (m % 60) + " 分"; };
 
+/* ── 会话休眠/唤醒标注（end_session 后：休眠原因 + 时间 + 信号，简洁口径） ── */
+function fmtWaitShort(sec) {
+  let s = Math.max(0, Math.round(Number(sec) || 0));
+  if (s < 60) return s + "秒";
+  const m = Math.floor(s / 60), ss = s % 60;
+  if (m < 60) return ss ? `${m}分${ss}秒` : `${m}分钟`;
+  const h = Math.floor(m / 60), mm = m % 60;
+  if (h < 24) return mm ? `${h}小时${mm}分` : `${h}小时`;
+  const d = Math.floor(h / 24), hh = h % 24;
+  return hh ? `${d}天${hh}小时` : `${d}天`;
+}
+function fmtWaitDur(sec) {
+  let s = Math.max(0, Math.round(Number(sec) || 0));
+  if (s < 60) return s + " 秒";
+  const m = Math.floor(s / 60), ss = s % 60;
+  if (m < 60) return ss ? `${m} 分 ${ss} 秒` : `${m} 分钟`;
+  const h = Math.floor(m / 60), mm = m % 60;
+  if (h < 24) return mm ? `${h} 小时 ${mm} 分` : `${h} 小时`;
+  const d = Math.floor(h / 24), hh = h % 24;
+  return hh ? `${d} 天 ${hh} 小时` : `${d} 天`;
+}
+function wakeOnInfo(wo) {
+  if (!Array.isArray(wo)) return { short: "—", detail: "未记录" };
+  if (!wo.length) return { short: "仅定时", detail: "仅定时（不因事件提前醒）" };
+  const shorts = [], detailOf = {};
+  for (const c of wo) {
+    let s, d;
+    if (!c || typeof c !== "object" || Object.keys(c).length === 0) { s = "任意"; d = "任意（来信/门铃）"; }
+    else if (c.type === "mail" && c.from === "admin") { s = "admin"; d = "admin（管理员来信 mail from=admin）"; }
+    else if (c.type === "mail") { s = "来信"; d = "来信（mail）"; }
+    else if (c.type === "bell") { s = "门铃"; d = "门铃（bell）"; }
+    else { s = JSON.stringify(c); d = JSON.stringify(c); }
+    if (!(s in detailOf)) detailOf[s] = d;
+    shorts.push(s);
+  }
+  if (shorts.includes("任意")) return { short: "任意", detail: "任意（来信/门铃）" };
+  const uniq = [...new Set(shorts)];
+  return { short: uniq.join("/"), detail: uniq.map(s => detailOf[s]).join(" 或 ") };
+}
+function sleepInfo(x) {
+  if (!x || typeof x !== "object") return null;
+  const sr = String(x.stop_reason || "");
+  const isEnd = sr === "end_session" || sr.startsWith("end_session");
+  const restart = !!(x.restart || x.restart_requested);
+  const hasWakeAfter = Object.prototype.hasOwnProperty.call(x, "wake_after_s");
+  const hasReqSleep = Object.prototype.hasOwnProperty.call(x, "requested_sleep_seconds");
+  const at = x.ended_at || x.at || x.started_at || "";
+  const wakeAt = sec => {
+    const ms = Date.parse(String(at).replace(" ", "T"));
+    const s = Number(sec);
+    if (!at || !isFinite(ms) || !isFinite(s)) return "";
+    return fmtT(new Date(ms + s * 1000).toISOString().replace(/\.\d{3}Z$/, "Z"));
+  };
+  const waitInfo = sec => {
+    const n = Number(sec);
+    if (!isFinite(n) || n < 0) return { t: "—", d: "未记录" };
+    if (n === 0) return { t: "立即", d: "立即开下一口（0 秒）" };
+    const abs = wakeAt(n);
+    return { t: fmtWaitShort(n) + "后",
+             d: `${fmtWaitDur(n)}${abs ? "（预计 " + abs + " 唤醒）" : ""}` };
+  };
+  const fixedWait = (t, d) => ({ t, d });
+  const pack = (kind, color, reason, reasonDetail, wait, signal) => ({
+    kind, color, reason, reasonDetail,
+    time: wait.t, timeDetail: wait.d,
+    signal: signal.short, signalDetail: signal.detail });
+  if (restart) {
+    return pack("restart", "var(--warn)", "自重启",
+      "申请自重启（action=restart）",
+      fixedWait("无等待", "无等待（进程干净退出，由外层守护立即拉起）"),
+      { short: "—", detail: "—（外层守护拉起后直接开新口）" });
+  }
+  if (isEnd) {
+    if (x.stop_requested) {
+      return pack("parked", "var(--warn)", "停机驻留",
+        "正常停机驻留（end_session + stop_requested）",
+        fixedWait("无定时", "停机驻留（不自动定时唤醒）"),
+        { short: "来信", detail: "来信/外部唤醒" });
+    }
+    let wait, signal;
+    if (hasWakeAfter) {
+      const wa = x.wake_after_s;
+      wait = wa === null ? fixedWait("无定时", "无定时（驻留，无定时唤醒）") : waitInfo(wa);
+      signal = wakeOnInfo(Array.isArray(x.wake_on) ? x.wake_on : [{}]);
+    } else if (hasReqSleep) {
+      const rs = x.requested_sleep_seconds;
+      wait = (rs === null || rs === undefined)
+        ? fixedWait("约10分钟后", "旧内核未指定休眠秒数（默认节律约 10 分钟）")
+        : waitInfo(rs);
+      signal = { short: "任意", detail: "任意（来信/门铃）" };
+    } else {
+      wait = fixedWait("—", "未记录");
+      signal = { short: "—", detail: "未记录" };
+    }
+    return pack("normal", "var(--sub)", "正常休眠",
+      "正常休眠（模型主动 end_session 收口）", wait, signal);
+  }
+  let wait, signal;
+  if (hasWakeAfter) {
+    const wa = x.wake_after_s;
+    wait = wa === null ? fixedWait("无定时", "无定时（驻留）") : waitInfo(wa);
+    signal = wakeOnInfo(Array.isArray(x.wake_on) ? x.wake_on : [{}]);
+  } else if (hasReqSleep && x.requested_sleep_seconds !== null && x.requested_sleep_seconds !== undefined) {
+    wait = waitInfo(x.requested_sleep_seconds);
+    signal = { short: "任意", detail: "任意（来信/门铃）" };
+  } else {
+    const abs = wakeAt(600);
+    wait = { t: "默认" + fmtWaitShort(600) + "后", d: "默认节律 " + fmtWaitDur(600) + (abs ? "（预计 " + abs + " 唤醒）" : "") };
+    signal = { short: "任意", detail: "任意（任意新事件：来信/门铃）" };
+  }
+  return pack("abnormal", "var(--err)", "异常",
+    sr ? `异常退出：${sr}` : "非 end_session 收尾（原因未知）", wait, signal);
+}
+
 /* ── 看板 ─────────────────────────────────────────── */
 // 已停止（期望停止且不活跃）缺省隐藏；选择记忆在本浏览器
 let showStopped = localStorage.getItem("xusi_show_stopped") === "1";
@@ -904,7 +1018,7 @@ async function installRemote() {
 }
 
 const DAEMON_STATE_NAMES = {init: "初始化", running_session: "呼吸中", sleeping: "休眠",
-                            parked: "泊停（等来信唤醒）", stopped: "停止中"};
+                            parked: "泊停（等管理员来信唤醒）", stopped: "停止中"};
 
 function daemonRowHtml(s) {
   const dm = s.daemon;
@@ -1117,6 +1231,16 @@ async function switchDefault(id, name) {
 /* ── 新建 ─────────────────────────────────────────── */
 let _brainsPool = [];
 let _validRt = ["systemd", "docker", "win"];  // 本平台合法运行时（/api/versions.runtimes）
+function _rtLabels(vs) {
+  return {
+    systemd: "系统进程（systemd）",
+    docker: "容器（" + (((vs || {}).runtimes || []).includes("win") ? "Windows 原生" : "host 网络") + "；需本机 docker 环境）",
+    win: "全原生 Windows（win supervisor；管理面本身在 Windows）",
+  };
+}
+function _rtOptionsHtml(validRt, labels) {
+  return validRt.map(r => `<option value="${r}">${labels[r]}</option>`).join("");
+}
 let _tzZones = null, _tzDefault = "";   // IANA 时区列表（/api/timezones，惰性取一次）
 async function _ensureTzZones() {
   if (_tzZones === null) {
@@ -1251,20 +1375,14 @@ async function openNew() {
     const drt2 = (drt === "docker" || drt === "win") ? drt : "systemd";
     // 运行时下拉按平台动态渲染（/api/versions 的 runtimes = 本平台合法集合，
     // 后端 create/patch 同源闸死）：不出现必死选项，而非「能选不能跑」
-    const RT_LABELS = {
-      systemd: "系统进程（systemd）",
-      docker: "容器（" + ((vs.runtimes || []).includes("win") ? "Windows 原生" : "host 网络") + "；需本机 docker 环境）",
-      win: "全原生 Windows（win supervisor；管理面本身在 Windows）",
-    };
+    const RT_LABELS = _rtLabels(vs);
     const validRt = (vs.runtimes || ["systemd", "docker", "win"])
         .filter(r => RT_LABELS[r]);
     _validRt = validRt;
-    $("#f-runtime").innerHTML = validRt.map(r =>
-        `<option value="${r}">${RT_LABELS[r]}</option>`).join("");
+    $("#f-runtime").innerHTML = _rtOptionsHtml(validRt, RT_LABELS);
     $("#f-runtime").value = validRt.includes(drt2) ? drt2 : validRt[0];
     // 编辑对话框同一合法集（切运行时也受平台闸门约束）
-    $("#e-runtime").innerHTML = validRt.map(r =>
-        `<option value="${r}">${RT_LABELS[r]}</option>`).join("");
+    $("#e-runtime").innerHTML = _rtOptionsHtml(validRt, RT_LABELS);
   } catch (e) { $("#f-err").textContent = e.message; }
   dlgNew.showModal();
 }
@@ -1402,9 +1520,10 @@ function eventsHtml(evs) {
       if (e.rounds !== undefined && e.rounds !== null) bits.push(`${esc(String(e.rounds))} 轮`);
       if (e.elapsed_s !== undefined && e.elapsed_s !== null) bits.push(`${esc(String(e.elapsed_s))}s`);
       if (e.context_tokens !== undefined && e.context_tokens !== null) bits.push(`ctx ${esc(String(e.context_tokens))} tok`);
-      if (Object.prototype.hasOwnProperty.call(e, "wake_after_s")) {
-        bits.push(e.wake_after_s === null ? "驻留待唤" : `休眠 ${esc(String(e.wake_after_s))}s`);
-      } else if (e.restart) bits.push("自重启");
+      const si = sleepInfo(e);
+      if (si) {
+        bits.push(`${esc(si.reason)}`, `${esc(si.time)}`, `${esc(si.signal)}`);
+      }
       body = `<span style="color:var(--sub)">${bits.join(" · ")}</span>`;
     } else if (k === "session_crash") {
       body = `<span style="color:var(--err)">${evClip(e.error || JSON.stringify(e), 260)}</span>`;
@@ -1645,12 +1764,21 @@ function peerMailHtml(m) {
 function sessRowHtml(s) {
   // 摘要行只画事实行字段（session_end 已瘦身：final_summary/tokens/成本/时长
   // 全归 data/sessions/<id>.json 存档）——展开时 sessToggle 懒加载完整总结
+  // 收尾后简洁标注：休眠原因 / 时间 / 信号（兼容新旧内核字段）
   const sid = s.session_id || s.id || "";
+  const si = sleepInfo(s);
+  const reasonChip = si
+    ? `<span class="chip" style="color:${si.color}" title="${esc(si.reasonDetail)}">${esc(si.reason)}</span>`
+    : (s.stop_reason ? `<span class="chip" style="color:var(--sub)" title="${esc(String(s.stop_reason))}">${esc(String(s.stop_reason).slice(0, 24))}</span>` : "");
+  const timeChip = si
+    ? `<span class="chip" style="color:var(--sub)" title="${esc(si.timeDetail)}">${esc(si.time)}</span>` : "";
+  const sigChip = si
+    ? `<span class="chip" style="color:var(--sub)" title="${esc(si.signalDetail)}">${esc(si.signal)}</span>` : "";
   return `<details class="sessrow" data-key="${esc(sid)}" ontoggle="sessToggle(this)">
     <summary>
       <span class="t" style="color:var(--sub);font-size:11.5px;font-family:var(--mono)">${fmtT(s.at)}</span>
       <b>${esc(String(s.rounds ?? "?"))} 轮</b>
-      <span class="chip" style="color:var(--sub)">${esc(String(s.stop_reason || "").slice(0, 24))}</span>
+      ${reasonChip}${timeChip}${sigChip}
       <span style="margin-left:auto;color:var(--sub)">▾</span>
     </summary>
     <div class="sessbody"><p class="hint" style="margin:8px 10px">展开中：读取会话存档…</p></div>
@@ -1671,17 +1799,28 @@ async function sessToggle(el) {
     const durTxt = dur >= 3600 ? `${Math.floor(dur / 3600)}时${Math.round(dur % 3600 / 60)}分` :
                    dur >= 60 ? `${Math.floor(dur / 60)}分${dur % 60}秒` : `${dur}秒`;
     const kv = [
+      `轮数 ${x.rounds ?? "?"}`,
       x.context_tokens != null ? `上下文 ${x.context_tokens} tok` : "",
       x.total_tokens != null ? `累计 ${x.total_tokens} tok` : "",
-      x.requested_sleep_seconds != null ? `请求休眠 ${x.requested_sleep_seconds}s` : "",
       x.carry_context ? "携带上下文" : "",
       `时长 ${durTxt}`,
     ].filter(Boolean).map(v => `<span class="chip">${esc(v)}</span>`).join("");
     const span = (x.started_at && x.ended_at)
       ? `<span class="chip mono">${fmtT(x.started_at)} → ${fmtT(x.ended_at)}</span>` : "";
+    const si = sleepInfo(x);
+    const sleepBlock = si
+      ? `<div class="sesskv" style="margin-top:-2px">
+          <span class="chip" style="color:${si.color}">休眠原因：${esc(si.reasonDetail)}</span>
+          <span class="chip">时间：${esc(si.timeDetail)}</span>
+          <span class="chip">信号：${esc(si.signalDetail)}</span>
+        </div>`
+      : "";
     const fs = x.final_summary || "";
-    body.innerHTML = `<div class="sesskv"><span class="chip mono">${esc(sid)}</span>${span}${kv}</div>` +
-      (fs ? `<div class="md">${mdRender(fs)}</div>` : '<p style="color:var(--sub)">（本口呼吸没有留下总结）</p>');
+    const srcHint = x.summary_source === "last_message"
+      ? '<p class="hint" style="margin:6px 0 2px;color:var(--sub)">（存档未留 summary.md，以下为末条模型正文）</p>' : "";
+    body.innerHTML = `<div class="sesskv"><span class="chip mono">${esc(sid)}</span>${span}${kv}</div>` + sleepBlock +
+      (fs ? `${srcHint}<p class="hint" style="margin:6px 0 2px;color:var(--sub)">本口交代（end_session summary）</p><div class="md">${mdRender(fs)}</div>`
+          : '<p style="color:var(--sub)">（本口呼吸没有留下总结）</p>');
   } catch (e) {
     body.innerHTML = `<p style="color:var(--sub)">会话存档读取失败：${esc(e.message || e)}</p>`;
   }
@@ -1809,12 +1948,26 @@ async function openEdit(id) {
     $("#e-note").value = s.note || "";
     $("#e-at-state").textContent = atStateText(s);
     $("#e-at-out").hidden = true; $("#e-at-tok").value = "";
+    // 编辑对话框可能先于「新建」对话框被打开：先补齐运行时选项（否则空 <select>
+    // 设 value 会得到 ""，保存时把 runtime="" 发给后端 → 400「runtime 只能是…」）
+    if (!$("#e-runtime").options.length) {
+      try {
+        const vs = await api("/api/versions");
+        const labels = _rtLabels(vs);
+        const validRt = (vs.runtimes || ["systemd", "docker", "win"])
+            .filter(r => labels[r]);
+        _validRt = validRt;
+        $("#e-runtime").innerHTML = _rtOptionsHtml(validRt, labels);
+      } catch (e) { /* 取不到合法集时下面 saveEdit 不发 runtime，不改参数成功 */ }
+    }
     // 本平台非法的 runtime（跨机迁移的实例）不进下拉——显示为首个合法值，
     // 提交时后端闸门仍会按平台裁决
-    $("#e-runtime").value = _validRt.includes(s.runtime) ? s.runtime : _validRt[0];
+    const $rt = $("#e-runtime");
+    if ($rt.options.length) {
+      $rt.value = _validRt.includes(s.runtime) ? s.runtime : _validRt[0];
+    }
     // running 时禁用 runtime 切换：后端要求停止态（运行中提交会 400）——
     // 与其「能选不能改」，不如灰显 + hint 说明；停止后恢复可编辑
-    const $rt = $("#e-runtime");
     const rtActive = (s.process || {}).active === "active";
     $rt.disabled = rtActive;
     $rt.title = rtActive ? "当前正在运行：切换须先「停止」（停止 → 改参 → 启动）"
@@ -1897,10 +2050,17 @@ async function saveEdit() {
     const brains = _brainsPool.map(b => b.name).filter(n =>
       [...$("#e-brains").querySelectorAll("input:checked:not(.colall)")].some(i => i.value === n));
     if (!brains.length) { $("#e-err").textContent = "至少勾选一家大脑"; return; }
-    if (JSON.stringify(brains) !== JSON.stringify(editCur.brains || [])) body.brains = brains;
+    // 勾选顺序按池序收集 ≠ 已有池序（后端按成本序存）——仅集合变化才提交，
+    // 避免只改名称/时区时无谓重写 config.toml 大脑段（也避开旧池别名渲染）
+    const _key = a => JSON.stringify([...(a || [])].sort());
+    if (_key(brains) !== _key(editCur.brains)) body.brains = brains;
   }
-  const rt = $("#e-runtime").value;
-  if (rt !== (editCur.runtime || "systemd")) body.runtime = rt;
+  const $rtEl = $("#e-runtime");
+  const rtActive = (editCur.process || {}).active === "active";
+  const rt = $rtEl.value;
+  if (!rtActive && !$rtEl.disabled && rt && rt !== (editCur.runtime || "systemd")) {
+    body.runtime = rt;
+  }
   const newTz = $("#e-timezone").value;   // 空档 = 跟随管理面默认/未设置——不提交
   if (newTz && newTz !== (editCur.timezone || "")) body.timezone = newTz;
   // runtime 切换不参与 needRestart 逻辑：后端要求停止态（运行中给 400 提示），
