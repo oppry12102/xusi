@@ -780,7 +780,7 @@ const fmtDur = s => { if (!s) return "-"; const d = new Date(s); const ms = Date
   if (ms < 0 || isNaN(ms)) return "-"; const m = Math.floor(ms / 60000);
   return m < 60 ? m + " 分钟" : Math.floor(m / 60) + " 小时 " + (m % 60) + " 分"; };
 
-/* ── 会话休眠/唤醒标注（end_session 后：休眠原因 + 时间 + 信号，简洁口径） ── */
+/* ── 会话休眠/唤醒标注（end_session 后：休眠原因 + 时间，简洁口径） ── */
 function fmtWaitShort(sec) {
   let s = Math.max(0, Math.round(Number(sec) || 0));
   if (s < 60) return s + "秒";
@@ -824,50 +824,42 @@ function sleepInfo(x) {
              d: `${fmtWaitDur(n)}${abs ? "（预计 " + abs + " 唤醒）" : ""}` };
   };
   const fixedWait = (t, d) => ({ t, d });
-  const pack = (kind, color, reason, reasonDetail, wait, signal) => ({
+  const pack = (kind, color, reason, reasonDetail, wait) => ({
     kind, color, reason, reasonDetail,
-    time: wait.t, timeDetail: wait.d,
-    signal: signal.short, signalDetail: signal.detail });
+    time: wait.t, timeDetail: wait.d });
   if (restart) {
     return pack("restart", "var(--warn)", "自重启",
       "申请自重启（action=restart）",
-      fixedWait("无等待", "无等待（进程干净退出，由外层守护立即拉起）"),
-      { short: "—", detail: "—（外层守护拉起后直接开新口）" });
+      fixedWait("无等待", "无等待（进程干净退出，由外层守护立即拉起）"));
   }
   if (isEnd) {
-    let wait, signal;
+    let wait;
     if (hasWakeAfter) {
       const wa = x.wake_after_s;
       wait = wa === null ? fixedWait("无定时", "无定时（等下一封新信/新铃唤醒）") : waitInfo(wa);
-      signal = { short: "任意", detail: "任意新信/铃（内核无 wake_on 过滤）" };
     } else if (hasReqSleep) {
       const rs = x.requested_sleep_seconds;
       wait = (rs === null || rs === undefined)
         ? fixedWait("约10分钟后", "旧内核未指定休眠秒数（默认节律约 10 分钟）")
         : waitInfo(rs);
-      signal = { short: "任意", detail: "任意（来信/门铃）" };
     } else {
       wait = fixedWait("—", "未记录");
-      signal = { short: "—", detail: "未记录" };
     }
     return pack("normal", "var(--sub)", "正常休眠",
-      "正常休眠（模型主动 end_session 收口）", wait, signal);
+      "正常休眠（模型主动 end_session 收口）", wait);
   }
-  let wait, signal;
+  let wait;
   if (hasWakeAfter) {
     const wa = x.wake_after_s;
     wait = wa === null ? fixedWait("无定时", "无定时（等下一封新信/新铃唤醒）") : waitInfo(wa);
-    signal = { short: "任意", detail: "任意新信/铃（内核无 wake_on 过滤）" };
   } else if (hasReqSleep && x.requested_sleep_seconds !== null && x.requested_sleep_seconds !== undefined) {
     wait = waitInfo(x.requested_sleep_seconds);
-    signal = { short: "任意", detail: "任意（来信/门铃）" };
   } else {
     const abs = wakeAt(600);
     wait = { t: "默认" + fmtWaitShort(600) + "后", d: "默认节律 " + fmtWaitDur(600) + (abs ? "（预计 " + abs + " 唤醒）" : "") };
-    signal = { short: "任意", detail: "任意（任意新事件：来信/门铃）" };
   }
   return pack("abnormal", "var(--err)", "异常",
-    sr ? `异常退出：${sr}` : "非 end_session 收尾（原因未知）", wait, signal);
+    sr ? `异常退出：${sr}` : "非 end_session 收尾（原因未知）", wait);
 }
 
 /* ── 看板 ─────────────────────────────────────────── */
@@ -1497,7 +1489,7 @@ function eventsHtml(evs) {
       if (e.context_tokens !== undefined && e.context_tokens !== null) bits.push(`ctx ${esc(String(e.context_tokens))} tok`);
       const si = sleepInfo(e);
       if (si) {
-        bits.push(`${esc(si.reason)}`, `${esc(si.time)}`, `${esc(si.signal)}`);
+        bits.push(`${esc(si.reason)}`, `${esc(si.time)}`);
       }
       body = `<span style="color:var(--sub)">${bits.join(" · ")}</span>`;
     } else if (k === "session_crash") {
@@ -1739,7 +1731,7 @@ function peerMailHtml(m) {
 function sessRowHtml(s) {
   // 摘要行只画事实行字段（session_end 已瘦身：final_summary/tokens/成本/时长
   // 全归 data/sessions/<id>.json 存档）——展开时 sessToggle 懒加载完整总结
-  // 收尾后简洁标注：休眠原因 / 时间 / 信号（兼容新旧内核字段）
+  // 收尾后简洁标注：休眠原因 / 时间（兼容新旧内核字段）
   const sid = s.session_id || s.id || "";
   const si = sleepInfo(s);
   const reasonChip = si
@@ -1747,13 +1739,11 @@ function sessRowHtml(s) {
     : (s.stop_reason ? `<span class="chip" style="color:var(--sub)" title="${esc(String(s.stop_reason))}">${esc(String(s.stop_reason).slice(0, 24))}</span>` : "");
   const timeChip = si
     ? `<span class="chip" style="color:var(--sub)" title="${esc(si.timeDetail)}">${esc(si.time)}</span>` : "";
-  const sigChip = si
-    ? `<span class="chip" style="color:var(--sub)" title="${esc(si.signalDetail)}">${esc(si.signal)}</span>` : "";
   return `<details class="sessrow" data-key="${esc(sid)}" ontoggle="sessToggle(this)">
     <summary>
       <span class="t" style="color:var(--sub);font-size:11.5px;font-family:var(--mono)">${fmtT(s.at)}</span>
       <b>${esc(String(s.rounds ?? "?"))} 轮</b>
-      ${reasonChip}${timeChip}${sigChip}
+      ${reasonChip}${timeChip}
       <span style="margin-left:auto;color:var(--sub)">▾</span>
     </summary>
     <div class="sessbody"><p class="hint" style="margin:8px 10px">展开中：读取会话存档…</p></div>
@@ -1787,7 +1777,6 @@ async function sessToggle(el) {
       ? `<div class="sesskv" style="margin-top:-2px">
           <span class="chip" style="color:${si.color}">休眠原因：${esc(si.reasonDetail)}</span>
           <span class="chip">时间：${esc(si.timeDetail)}</span>
-          <span class="chip">信号：${esc(si.signalDetail)}</span>
         </div>`
       : "";
     const fs = x.final_summary || "";
