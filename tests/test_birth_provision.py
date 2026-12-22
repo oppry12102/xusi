@@ -460,16 +460,14 @@ def test_daemon_status_reads_continuation(tmp_path, monkeypatch):
     from datetime import datetime, timezone
     monkeypatch.setattr(agentops, "_home", lambda a: tmp_path)
     (tmp_path / "data").mkdir()
-    # 取消泊停（v2.10.56）：continuation wake_at=None → sleeping（不再 parked）
+    # v2.10.59：continuation wake_at=None → sleeping（无 wake_on 字段也兼容）
     factsdb.append(tmp_path, "session_end", session_id="c1",
-                   continuation={"action": "run", "wake_at": None,
-                                 "wake_on": [{"type": "mail", "from": "admin"}]})
+                   continuation={"action": "run", "wake_at": None})
     st = agentops._daemon_block(tmp_path)
     assert st["state"] == "sleeping" and st["next_wake_at"] is None
     # 新内核：continuation 定时 → sleeping + wake_at 格式化
     factsdb.append(tmp_path, "session_end", session_id="c2",
-                   continuation={"action": "run", "wake_at": 1796000000.0,
-                                 "wake_on": [{}]})
+                   continuation={"action": "run", "wake_at": 1796000000.0})
     st = agentops._daemon_block(tmp_path)
     assert st["state"] == "sleeping"
     assert st["next_wake_at"] == datetime.fromtimestamp(
@@ -478,22 +476,22 @@ def test_daemon_status_reads_continuation(tmp_path, monkeypatch):
     factsdb.append(tmp_path, "session_end", session_id="c3", stop_requested=True)
     st = agentops._daemon_block(tmp_path)
     assert st["state"] == "sleeping" and st["next_wake_at"] is None
-    # 旧账本残留 admin-only wake_on：状态一律 sleeping（内核 v2.10.56 已拒绝该条件）
+    # v2.10.59 新格式：只有 wake_after_s、没有 wake_on → sleeping next None
     factsdb.append(tmp_path, "session_end", session_id="c4",
                    at="2026-12-20T13:03:01Z", stop_reason="end_session",
-                   wake_after_s=None, wake_on=[{"type": "mail", "from": "admin"}])
+                   wake_after_s=None)
     st = agentops._daemon_block(tmp_path)
     assert st["state"] == "sleeping" and st["next_wake_at"] is None
     # 数字 wake_after_s → sleeping, next = at + N
     factsdb.append(tmp_path, "session_end", session_id="c5",
                    at="2026-12-20T13:03:01Z", stop_reason="end_session",
-                   wake_after_s=120, wake_on=[{"type": "mail"}, {"type": "bell"}])
+                   wake_after_s=120)
     st = agentops._daemon_block(tmp_path)
     assert st["state"] == "sleeping" and st["next_wake_at"] == "2026-12-20T13:05:01Z"
-    # wake_after_s=null + 事件 → sleeping 但无定时（不得回落到默认 600s 假时间）
+    # wake_after_s=null（等下一封新信/新铃）→ sleeping 但无定时（不得回落到默认 600s 假时间）
     factsdb.append(tmp_path, "session_end", session_id="c6",
                    at="2026-12-20T13:03:01Z", stop_reason="end_session",
-                   wake_after_s=None, wake_on=[{"type": "mail"}, {"type": "bell"}])
+                   wake_after_s=None)
     st = agentops._daemon_block(tmp_path)
     assert st["state"] == "sleeping" and st["next_wake_at"] is None
     # 异常终局无 wake_after_s → 内核默认节律 600s

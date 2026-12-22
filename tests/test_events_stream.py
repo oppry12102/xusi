@@ -25,8 +25,7 @@ def test_archive_events_full_detail(tmp_path):
                "output_tokens_details": {"reasoning_tokens": 7}})
     factsdb.append(tmp_path, "session_end", session_id="s1",
                    stop_reason="end_session", rounds=1, context_tokens=100,
-                   max_context_tokens=100000, wake_after_s=None,
-                   wake_on=[{"type": "mail", "from": "admin"}], delivered_n=0)
+                   max_context_tokens=100000, wake_after_s=None, delivered_n=0)
     msgs = [
         {"role": "system", "content": "sys"},
         {"role": "user", "content": "boot: pid=1 ...\n\nevents since 0 (1): mail#1"},
@@ -64,6 +63,7 @@ def test_archive_events_full_detail(tmp_path):
     assert "echo hi" in t1["args"] and "hi" in t1["preview"]
     assert t2["tool"] == "end_session" and t2["wake_after_s"] == 60
     assert end["elapsed_s"] == 12.34 and end["rounds"] == 1
+    assert end.get("wake_after_s") is None and "wake_on" not in end
 
 
 def test_tool_error_and_timeout_classification(tmp_path):

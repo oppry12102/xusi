@@ -1547,7 +1547,7 @@ def _ev_tool_event(fc_item: dict, outs: dict, *, at: str, sid: str,
                 extra[k] = _ev_clip(val, 500) if isinstance(val, str) else val
         if isinstance(parsed.get("output_file"), str):
             extra["output_file"] = _ev_clip(parsed["output_file"], 300)
-        for k in ("action", "wake_after_s", "wake_on", "restart"):
+        for k in ("action", "wake_after_s", "restart"):
             if k in parsed:
                 extra[k] = parsed[k]
     else:
@@ -1574,7 +1574,7 @@ def _ev_enrich_end(sess: dict, result: Any) -> None:
     if not isinstance(ev, dict) or not isinstance(result, dict):
         return
     for k in ("elapsed_s", "started_at", "ended_at", "rounds", "context_tokens",
-              "max_context_tokens", "delivered_n", "wake_after_s", "wake_on",
+              "max_context_tokens", "delivered_n", "wake_after_s",
               "restart", "stop_reason"):
         if k in result and k not in ev:
             ev[k] = result[k]
