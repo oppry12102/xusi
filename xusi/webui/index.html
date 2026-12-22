@@ -808,7 +808,6 @@ function wakeOnInfo(wo) {
   for (const c of wo) {
     let s, d;
     if (!c || typeof c !== "object" || Object.keys(c).length === 0) { s = "任意"; d = "任意（来信/门铃）"; }
-    else if (c.type === "mail" && c.from === "admin") { s = "admin"; d = "admin（管理员来信 mail from=admin）"; }
     else if (c.type === "mail") { s = "来信"; d = "来信（mail）"; }
     else if (c.type === "bell") { s = "门铃"; d = "门铃（bell）"; }
     else { s = JSON.stringify(c); d = JSON.stringify(c); }
@@ -853,16 +852,10 @@ function sleepInfo(x) {
       { short: "—", detail: "—（外层守护拉起后直接开新口）" });
   }
   if (isEnd) {
-    if (x.stop_requested) {
-      return pack("parked", "var(--warn)", "停机驻留",
-        "正常停机驻留（end_session + stop_requested）",
-        fixedWait("无定时", "停机驻留（不自动定时唤醒）"),
-        { short: "来信", detail: "来信/外部唤醒" });
-    }
     let wait, signal;
     if (hasWakeAfter) {
       const wa = x.wake_after_s;
-      wait = wa === null ? fixedWait("无定时", "无定时（驻留，无定时唤醒）") : waitInfo(wa);
+      wait = wa === null ? fixedWait("无定时", "无定时（等 mail/bell 事件唤醒）") : waitInfo(wa);
       signal = wakeOnInfo(Array.isArray(x.wake_on) ? x.wake_on : [{}]);
     } else if (hasReqSleep) {
       const rs = x.requested_sleep_seconds;
@@ -880,7 +873,7 @@ function sleepInfo(x) {
   let wait, signal;
   if (hasWakeAfter) {
     const wa = x.wake_after_s;
-    wait = wa === null ? fixedWait("无定时", "无定时（驻留）") : waitInfo(wa);
+    wait = wa === null ? fixedWait("无定时", "无定时（等 mail/bell 事件唤醒）") : waitInfo(wa);
     signal = wakeOnInfo(Array.isArray(x.wake_on) ? x.wake_on : [{}]);
   } else if (hasReqSleep && x.requested_sleep_seconds !== null && x.requested_sleep_seconds !== undefined) {
     wait = waitInfo(x.requested_sleep_seconds);
@@ -1018,7 +1011,7 @@ async function installRemote() {
 }
 
 const DAEMON_STATE_NAMES = {init: "初始化", running_session: "呼吸中", sleeping: "休眠",
-                            parked: "泊停（等管理员来信唤醒）", stopped: "停止中"};
+                            stopped: "停止中"};
 
 function daemonRowHtml(s) {
   const dm = s.daemon;
@@ -1046,7 +1039,6 @@ function stateBadge(a) {
     const t = dm.next_wake_at ? `，下次呼吸 ${fmtT(dm.next_wake_at)}` : "";
     return `<span class="badge b-sleep" title="休眠中${t}">休眠</span>`;
   }
-  if (st === "parked") return `<span class="badge b-park" title="大脑主动停机驻留——仅管理员来信可再唤醒">泊停</span>`;
   if (st === "init") return `<span class="badge b-init">初始化</span>`;
   return `<span class="badge b-run">运行中</span>`;   // 观察不可达 → 回退进程存活语义
 }

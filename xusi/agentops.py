@@ -1915,7 +1915,7 @@ def _events_tail(path: Path, n: int) -> list[dict]:
 
 
 def _wake_at(row: dict) -> str | None:
-    """唤醒点：v2.10.48 扁平 wake_after_s（None=不定时/驻留）；v2.10.47 continuation；
+    """唤醒点：v2.10.48 扁平 wake_after_s（None=不定时，等 mail/bell 事件）；v2.10.47 continuation；
     旧内核 requested_sleep_seconds / 默认节律 600s。与内核 api._wake_at 同一规则。"""
     try:
         base = datetime.strptime(str(row.get("at")), "%Y-%m-%dT%H:%M:%SZ").replace(
@@ -1940,24 +1940,11 @@ def _wake_at(row: dict) -> str | None:
         return None
 
 
-def _wake_on_admin_only(wake_on: Any) -> bool:
-    """wake_on 是否只等管理员来信（v2.10.48 驻留：wake_after_s=null +
-    wake_on=[{"type":"mail","from":"admin"}] 等元素；空条件/任意信号不算）。"""
-    if not isinstance(wake_on, list) or not wake_on:
-        return False
-    for cond in wake_on:
-        if not isinstance(cond, dict):
-            return False
-        if cond.get("type") != "mail" or cond.get("from") != "admin":
-            return False
-    return True
-
-
 def _daemon_block(home: Path) -> dict:
     """守护状态——与内核 api._derived_status 同一规则，从 data/ 落盘文件推导：
     呼吸中 = 末条 session_start 晚于 max(末条 session_end, 末条 session_crash)
-    （v2.10.10+ 账本推导；旧内核看 breath.json 存在）；末条 session_end 的
-    stop_requested / v2.10.48 wake_after_s=null+wake_on 只等 admin 来信 = 驻留；
+    （v2.10.10+ 账本推导；旧内核看 breath.json 存在）；**无泊停状态**（v2.10.56
+    取消泊停：睡眠一律 sleeping，管理员要停实例走管理面 stop）；
     末条 daemon_error 晚于末条 session_end = error；其余 = 休眠，唤醒点见 _wake_at。"""
     out: dict[str, Any] = {"state": "init",
                            "session_count": factsdb.count(home, "session_end"),
@@ -1981,25 +1968,10 @@ def _daemon_block(home: Path) -> dict:
             out["current_session"] = start.get("session_id")
             return out
     last = (factsdb.tail(home, "session_end", 1) or [{}])[-1]
-    cont = last.get("continuation")
-    if isinstance(cont, dict):
-        if cont.get("action") == "run" and cont.get("wake_at") is None:
-            out["state"] = "parked"
-        else:
-            out["state"] = "sleeping"
-            out["next_wake_at"] = _wake_at(last)
-    elif last.get("stop_requested"):
-        out["state"] = "parked"
-    elif "wake_after_s" in last and str(last.get("stop_reason") or "") == "end_session":
-        # v2.10.48 扁平唤醒参数：wake_after_s=null 无定时（wake_on 只等 admin 来信 = 驻留）；
-        # 数字 = 定时休眠（at + wake_after_s）
-        if last.get("wake_after_s") is None:
-            out["state"] = "parked" if _wake_on_admin_only(last.get("wake_on")) else "sleeping"
-        else:
-            out["state"] = "sleeping"
-            out["next_wake_at"] = _wake_at(last)
+    out["state"] = "sleeping"
+    if last.get("stop_requested"):
+        out["next_wake_at"] = None
     else:
-        out["state"] = "sleeping"
         out["next_wake_at"] = _wake_at(last)
     err = (factsdb.tail(home, "daemon_error", 1) or [{}])[-1]
     if int(err.get("n") or 0) > int(last.get("n") or 0):
