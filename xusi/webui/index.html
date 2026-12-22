@@ -801,23 +801,6 @@ function fmtWaitDur(sec) {
   const d = Math.floor(h / 24), hh = h % 24;
   return hh ? `${d} 天 ${hh} 小时` : `${d} 天`;
 }
-function wakeOnInfo(wo) {
-  if (!Array.isArray(wo)) return { short: "—", detail: "未记录" };
-  if (!wo.length) return { short: "仅定时", detail: "仅定时（不因事件提前醒）" };
-  const shorts = [], detailOf = {};
-  for (const c of wo) {
-    let s, d;
-    if (!c || typeof c !== "object" || Object.keys(c).length === 0) { s = "任意"; d = "任意（来信/门铃）"; }
-    else if (c.type === "mail") { s = "来信"; d = "来信（mail）"; }
-    else if (c.type === "bell") { s = "门铃"; d = "门铃（bell）"; }
-    else { s = JSON.stringify(c); d = JSON.stringify(c); }
-    if (!(s in detailOf)) detailOf[s] = d;
-    shorts.push(s);
-  }
-  if (shorts.includes("任意")) return { short: "任意", detail: "任意（来信/门铃）" };
-  const uniq = [...new Set(shorts)];
-  return { short: uniq.join("/"), detail: uniq.map(s => detailOf[s]).join(" 或 ") };
-}
 function sleepInfo(x) {
   if (!x || typeof x !== "object") return null;
   const sr = String(x.stop_reason || "");
@@ -855,8 +838,8 @@ function sleepInfo(x) {
     let wait, signal;
     if (hasWakeAfter) {
       const wa = x.wake_after_s;
-      wait = wa === null ? fixedWait("无定时", "无定时（等 mail/bell 事件唤醒）") : waitInfo(wa);
-      signal = wakeOnInfo(Array.isArray(x.wake_on) ? x.wake_on : [{}]);
+      wait = wa === null ? fixedWait("无定时", "无定时（等下一封新信/新铃唤醒）") : waitInfo(wa);
+      signal = { short: "任意", detail: "任意新信/铃（内核无 wake_on 过滤）" };
     } else if (hasReqSleep) {
       const rs = x.requested_sleep_seconds;
       wait = (rs === null || rs === undefined)
@@ -873,8 +856,8 @@ function sleepInfo(x) {
   let wait, signal;
   if (hasWakeAfter) {
     const wa = x.wake_after_s;
-    wait = wa === null ? fixedWait("无定时", "无定时（等 mail/bell 事件唤醒）") : waitInfo(wa);
-    signal = wakeOnInfo(Array.isArray(x.wake_on) ? x.wake_on : [{}]);
+    wait = wa === null ? fixedWait("无定时", "无定时（等下一封新信/新铃唤醒）") : waitInfo(wa);
+    signal = { short: "任意", detail: "任意新信/铃（内核无 wake_on 过滤）" };
   } else if (hasReqSleep && x.requested_sleep_seconds !== null && x.requested_sleep_seconds !== undefined) {
     wait = waitInfo(x.requested_sleep_seconds);
     signal = { short: "任意", detail: "任意（来信/门铃）" };
