@@ -91,16 +91,21 @@ def count(home: Path, type: str) -> int:
         return 0
 
 
-def tail(home: Path, type: str | None = None, limit: int | None = None) -> list[dict]:
+def tail(home: Path, type: str | tuple[str, ...] | None = None,
+         limit: int | None = None) -> list[dict]:
     """指定类型（None = 全部）最近的 limit 条，按行号升序返回（时间序）。
+
+    type 允许多类型（tuple）——语义「同一类事件的账本行」：如信箱 outbox =
+    旧内核 outbox 行 + 新内核 sent 行（send 统一落账改名，管理面两类都要读）。
 
     「最近 N 条」语义（信箱/会话列表调用方）；LIMIT 在 SQL 层做，不整表解 JSON。
     facts.db 不存在/无行 → []（年轻 agent 首口呼吸前没有账本行）。"""
     q = "SELECT n, type, body FROM facts"
     args: list = []
     if type is not None:
-        q += " WHERE type = ?"
-        args.append(type)
+        types = (type,) if isinstance(type, str) else tuple(type)
+        q += " WHERE type IN (" + ",".join("?" * len(types)) + ")"
+        args.extend(types)
     conn = _conn(home)
     try:
         if limit:

@@ -2214,13 +2214,14 @@ def mail(agent_id: str, text: str) -> dict:
 def mailbox(agent_id: str, limit: int = 50, *, box: str = "outbox") -> dict:
     """读事实账尾部 N 行（只读展示，无后台处理）。
 
-    box="outbox"：来信（内核 send_mail 写 outbox 行，sender=brain）；
+    box="outbox"：智能体发件（回信 + 给同伴的信）——旧内核落 outbox 行、
+    v2.10.52 起 send 统一落 sent 行，两类并读，否则全舰"看不到回信"；
     box="inbox"： 投信历史（mail 行，sender=admin 为主——管理邮箱的账本
     形态，与内核 post() 同语义）。
     """
     agent = get_agent_or_404(agent_id)
     limit = max(1, min(int(limit), 500))
-    ftype = {"outbox": "outbox", "inbox": "mail"}.get(box)
+    ftype = {"outbox": ("outbox", "sent"), "inbox": "mail"}.get(box)
     if not ftype:
         raise AgentError(f"未知邮箱类型：{box}（可选 outbox/inbox）")
     rows = factsdb.tail(_home(agent), ftype, limit)
