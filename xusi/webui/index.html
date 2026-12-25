@@ -171,6 +171,8 @@
           background:var(--card);font-size:13px;white-space:pre-wrap;word-break:break-word}
   .bubble .t{font-size:11px;font-family:var(--mono);opacity:.72;margin-bottom:3px}
   .chatrow.me .bubble{background:var(--acc);border-color:var(--acc);color:#fff}
+  /* 同伴件绿色气泡：与管理员蓝（me）、大脑灰白（默认）三向一眼可辨 */
+  .chatrow.peer .bubble{background:#e3f4ea;border-color:#bfe3cd;color:#145c36}
   #login-tip{margin:60px auto;max-width:440px;text-align:center;color:var(--sub)}
   /* 文件 tab（upload/ 可写 · workspace/ 只读） */
   .fs-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px}
@@ -1635,9 +1637,15 @@ async function loadDetailSingle(forceTab, forceRefresh = false, tabSwitched = fa
         ? api(`/api/remote/agents/${id}/mailbox?box=${b}&limit=50&host=${encodeURIComponent(scope)}`, sig)
         : api(`/api/agents/${id}/mailbox?box=${b}&limit=50`, sig);
       if (tab === "同伴") {
-        const m = await mb("inbox");
+        let o = { messages: [] }, pm;
+        if (scope !== "local") {
+          const both = await mb("both");   // 与管理员 tab 同路：单次 SSH 并取
+          o = both.outbox || {}; pm = both.inbox || {};
+        } else {
+          [o, pm] = await Promise.all([mb("outbox"), mb("inbox")]);
+        }
         if (id !== cur) return;
-        setPane(peerMailHtml(m));
+        setPane(peerMailHtml(o, pm));
       } else {
         let o, m;
         if (scope !== "local") {
@@ -1700,16 +1708,17 @@ async function sendMail(id) {
 
 function chatRowsHtml(rows) {
   return rows.map(x => {
-    const me = x.who === "admin";
-    return `<div class="chatrow${me ? " me" : ""}"><div class="bubble">` +
-      `<div class="t">${fmtT(x.at)} · ${esc(me ? "管理员" : (x.label || "brain"))}</div>` +
+    const cls = x.who === "admin" ? " me" : (x.who === "peer" ? " peer" : "");
+    return `<div class="chatrow${cls}"><div class="bubble">` +
+      `<div class="t">${fmtT(x.at)} · ${esc(x.label || "brain")}</div>` +
       `${esc(x.text)}</div></div>`;
   }).join("");
 }
 
 function adminMailHtml(o, m) {
   const rows = [
-    ...(o.messages || []).map(x => ({ ...x, who: "brain", label: "大脑 → 管理员" })),
+    ...(o.messages || []).map(x => ({ ...x, who: "brain",
+      label: x.to && x.to !== "admin" ? `大脑 → ${x.to}` : "大脑 → 管理员" })),
     ...(m.messages || []).filter(x => (x.from || x.sender) === "admin")
       .map(x => ({ ...x, who: "admin", label: "管理员" })),
   ].sort((a, b) => String(a.at || "").localeCompare(String(b.at || "")));
@@ -1717,13 +1726,17 @@ function adminMailHtml(o, m) {
     : "<p class='hint'>（还没有管理员通信——在下方输入框投信，大脑有话想说时会出现在这里）</p>";
 }
 
-function peerMailHtml(m) {
-  const rows = (m.messages || [])
-    .filter(x => (x.from || x.sender) !== "admin")
-    .map(x => ({ ...x, who: "peer", label: x.from || x.sender || "（未署发件人）" }))
-    .sort((a, b) => String(a.at || "").localeCompare(String(b.at || "")));
+function peerMailHtml(o, m) {
+  const rows = [
+    ...(m.messages || [])
+      .filter(x => (x.from || x.sender) !== "admin")
+      .map(x => ({ ...x, who: "peer", label: x.from || x.sender || "（未署发件人）" })),
+    ...(o.messages || [])
+      .filter(x => x.to && x.to !== "admin")
+      .map(x => ({ ...x, who: "admin", label: `大脑 → ${x.to}` })),
+  ].sort((a, b) => String(a.at || "").localeCompare(String(b.at || "")));
   return rows.length ? chatRowsHtml(rows)
-    : "<p class='hint'>（还没有同伴来信）</p>";
+    : "<p class='hint'>（还没有同伴通信——地址簿配上同伴后，大脑可与同伴互通信）</p>";
 }
 
 /* ── 呼吸总结（会话列表）与工具统计 ─────────────────── */
